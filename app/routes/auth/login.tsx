@@ -80,7 +80,7 @@ export default function Login() {
         setSessionId(data.sessionId);
         return;
       }
-      navigate("/dashboard");
+      navigate("/");
     } catch (err: any) {
       setError(err.message);
     } finally { setLoading(false); }
@@ -97,7 +97,7 @@ export default function Login() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "That code was not accepted.");
-      navigate("/dashboard");
+      navigate("/");
     } catch (err: any) {
       setError(err.message);
     } finally { setLoading(false); }

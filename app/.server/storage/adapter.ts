@@ -8,6 +8,8 @@ export interface StorageAdapter {
   delete(filePath: string): Promise<void>;
   exists(filePath: string): Promise<boolean>;
   getUrl(filePath: string, request?: Request): string;
+  /** Absolute path of a plain, unencrypted file on this machine, or null when it has to go through read() */
+  localPath?(filePath: string): string | null;
 }
 
 export type StorageType = "local" | "s3";

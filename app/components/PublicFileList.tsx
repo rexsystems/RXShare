@@ -22,14 +22,14 @@ export function PublicFileList({ username, uploads }: PublicFileListProps) {
       ) : (
         <ul className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {uploads.map((upload) => {
-            const isImage = getMimeCategory(upload.mime_type) === "image";
+            const thumb = upload.thumbnail_path || (getMimeCategory(upload.mime_type) === "image" ? upload.file_path : null);
             const ext = upload.original_name.includes(".") ? upload.original_name.split(".").pop()!.toUpperCase().slice(0, 5) : "FILE";
             return (
               <li key={upload.id}>
                 <a href={`/v/${upload.file_name}`} className="flex h-full flex-col overflow-hidden rounded-lg border border-border bg-card transition-colors hover:border-[var(--control-border)]">
                   <div className="flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-white/[0.04]">
-                    {isImage ? (
-                      <img src={`/api/files/${upload.thumbnail_path || upload.file_path}`} alt="" loading="lazy" width={300} height={225} className="h-full w-full object-contain" />
+                    {thumb ? (
+                      <img src={`/api/files/${thumb}`} alt="" loading="lazy" width={300} height={225} className="h-full w-full object-contain" />
                     ) : (
                       <span className="font-mono text-2xl text-muted-foreground">{ext}</span>
                     )}

@@ -43,6 +43,9 @@ export function createS3Storage(): StorageAdapter {
     },
     async readStream(filePath: string) {
       const res = await client.send(new GetObjectCommand({ Bucket: bucket(), Key: filePath }));
+      if (!isEncryptionEnabled() && res.ContentLength !== undefined) {
+        return { stream: res.Body!.transformToWebStream() as ReadableStream<Uint8Array>, size: res.ContentLength };
+      }
       const raw = Buffer.from(await res.Body!.transformToByteArray());
       const decrypted = decryptBuffer(raw);
       const stream = new ReadableStream<Uint8Array>({

@@ -6,11 +6,32 @@
 
 # RXShare
 
-Self-hosted file sharing. Upload stuff, get links, share them. That's it.
+Self-hosted photo library and file sharing. Your camera roll on your own server, and a link for anything you want to share.
+
+![Photo timeline](docs/photos.webp)
 
 > ⚠️ **Beta** — This is still in active development. Things might break, data might vanish, dragons might appear. Don't run this in production unless you're okay with that. Back up your data.
 
-## Features
+## Photos
+
+- **Timeline** of everything you uploaded, by the date it was taken. Tested with 30,000 photos; drag the years on the right edge to jump
+- **Albums, favorites, archive** and a **trash** you can restore from
+- **Share an album or a selection** with one link: optional password, expiry date, and view-only mode that hides location and camera details
+- **Search** by place, date, camera, album or file name ("rome 2025", "iphone august")
+- **Map** of where photos were taken. City names are looked up offline, on your server
+- **On this day** from earlier years, plus slideshows
+- **Duplicates** found by how photos look, not only by identical files
+- **iPhone HEIC** photos and videos work in every browser, with EXIF details and date editing
+- **On your phone**: install it from the browser menu, then share photos to it straight from the Android gallery (needs HTTPS)
+- Drop whole folders to import them. Photos added to the library are **private** until you share them
+
+| Shared album | Phone |
+|---|---|
+| ![Shared album](docs/shared-album.webp) | ![Phone](docs/phone.webp) |
+
+Files uploaded before this version join the library by themselves: on the first start the server reads their dates and places and makes new thumbnails in the background.
+
+## Files and sharing
 
 - **Drag & drop uploads** with auto-generated thumbnails and previews
 - **Public/private sharing** with direct links and short URLs
@@ -87,7 +108,7 @@ npm run build
 npm start
 ```
 
-Open `http://localhost:3000` — the setup wizard handles the rest.
+Open `http://localhost:3000` — the setup wizard handles the rest. Install `ffmpeg` too if you want thumbnails for videos (the Docker image has it).
 
 ## Configuration
 
@@ -114,7 +135,7 @@ Key settings:
 
 ## Stack
 
-React Router 7 (SSR) · TypeScript · Tailwind CSS 4 · SQLite/MySQL · Sharp
+React Router 8 (SSR) · TypeScript · Tailwind CSS 4 · SQLite/MySQL · Sharp
 
 ## Security
 
@@ -122,6 +143,10 @@ React Router 7 (SSR) · TypeScript · Tailwind CSS 4 · SQLite/MySQL · Sharp
 - If `JWT_SECRET` is not set, a random one is generated and stored in `data/.jwt_secret` - there is no built-in default.
 - Uploaded files are served with `nosniff` and a locked-down `Content-Security-Policy`; private or password-protected files are never cached by shared caches.
 - Found a vulnerability? See [SECURITY.md](SECURITY.md).
+
+## Credits
+
+Place names come from [GeoNames](https://www.geonames.org) (CC BY 4.0). Maps use [OpenStreetMap](https://www.openstreetmap.org/copyright) tiles, loaded by the visitor's browser when the map is opened; turn off **Photo Map** under Admin to stop that.
 
 ## License
 

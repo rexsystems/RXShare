@@ -36,7 +36,7 @@ export async function action({ request }: { request: Request }) {
       if (key === "embed_color" && typeof val === "string" && !/^#[0-9a-fA-F]{3,8}$/.test(val)) continue;
       // Block reserved custom_path values
       if (key === "custom_path" && typeof val === "string") {
-        const reserved = ["dashboard", "admin", "api", "auth", "setup", "v", "r", "u", "s", "public", "assets", "build", "data"];
+        const reserved = ["dashboard", "admin", "api", "auth", "setup", "v", "r", "u", "s", "public", "assets", "build", "data", "share"];
         const cleaned = val.toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 30);
         if (reserved.includes(cleaned)) return Response.json({ error: "That custom path is reserved" }, { status: 400 });
         // Enforce uniqueness across users

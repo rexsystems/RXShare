@@ -15,7 +15,7 @@ import { getCsrfToken } from "~/lib/csrf";
 export async function loader({ request }: { request: Request }) {
   const session = await getSession(request);
   if (!session || !isAdmin(session.user.id)) throw new Response(null, { status: 302, headers: { Location: "/dashboard" } });
-  const users = query<any>("SELECT u.*, us.disk_quota, us.disk_used, us.is_admin, us.is_active, us.max_upload_size, us.avatar_url, us.invite_quota, us.invites_used FROM users u LEFT JOIN user_settings us ON u.id = us.user_id ORDER BY u.created_at");
+  const users = query<any>("SELECT u.id, u.email, u.username, u.created_at, u.last_sign_in_at, u.totp_enabled, us.disk_quota, us.disk_used, us.is_admin, us.is_active, us.max_upload_size, us.avatar_url, us.invite_quota, us.invites_used FROM users u LEFT JOIN user_settings us ON u.id = us.user_id ORDER BY u.created_at");
   const allUploads = query<any>("SELECT id, user_id, file_size FROM uploads");
   const systemSettings = queryOne<any>("SELECT * FROM system_settings LIMIT 1");
   return { users, allUploads, systemSettings, currentUserId: session.user.id };
@@ -852,7 +852,7 @@ function AnalyticsTab({ users, allUploads }: { users: any[]; allUploads: any[] }
       const result: typeof rawUploads = [];
       const now = new Date();
       for (let i = numDays - 1; i >= 0; i--) {
-        const d = new Date(now); d.setDate(d.getDate() - i);
+        const d = new Date(now); d.setUTCDate(d.getUTCDate() - i);
         result.push({ date: d.toISOString().slice(0, 10), count: 0, size: 0 });
       }
       return result;
@@ -865,13 +865,14 @@ function AnalyticsTab({ users, allUploads }: { users: any[]; allUploads: any[] }
     const map = new Map(raw.map((d) => [d.date, d]));
     const sorted = [...raw].sort((a, b) => a.date.localeCompare(b.date));
     const start = numDays > 0 ? new Date(Date.now() - numDays * 86400000) : new Date(sorted[0].date);
-    const end = new Date(); end.setHours(0, 0, 0, 0);
+    // The server groups uploads by UTC day; mixing in local midnights dropped today's uploads east of Greenwich
+    const end = new Date(); end.setUTCHours(0, 0, 0, 0);
     const result: typeof rawUploads = [];
-    const cursor = new Date(start); cursor.setHours(0, 0, 0, 0);
+    const cursor = new Date(start); cursor.setUTCHours(0, 0, 0, 0);
     while (cursor <= end) {
       const key = cursor.toISOString().slice(0, 10);
       result.push(map.get(key) || { date: key, count: 0, size: 0 });
-      cursor.setDate(cursor.getDate() + 1);
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
     }
     return result;
   };

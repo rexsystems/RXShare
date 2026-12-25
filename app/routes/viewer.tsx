@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import { useLoaderData } from "react-router";
 import { queryOne, execute } from "~/.server/db";
-import { getSession } from "~/.server/session";
+import { checkAccess, publicFields } from "~/.server/access";
+import { isWebImage } from "~/.server/media/mime";
 import { getBaseUrl } from "~/.server/base-url";
 import { getMimeCategory, formatFileSize } from "~/lib/utils-format";
 import { AudioPlayer } from "~/components/AudioPlayer";
@@ -11,35 +12,13 @@ import QRCode from "qrcode";
 
 export async function loader({ params, request }: { params: { fileName: string }; request: Request }) {
   const upload = queryOne<any>("SELECT u.*, us.embed_title, us.embed_description, us.embed_color, us.embed_author, us.embed_site_name, us.embed_logo_url, us.custom_path, usr.username FROM uploads u LEFT JOIN user_settings us ON u.user_id = us.user_id LEFT JOIN users usr ON u.user_id = usr.id WHERE u.file_name = ?", [params.fileName]);
-  if (!upload) throw new Response("Not Found", { status: 404 });
-
-  const session = await getSession(request);
-  const isOwner = session && session.user.id === upload.user_id;
-
-  // Check expiration (owner can still access)
-  if (upload.expires_at && !isOwner) {
-    if (new Date(upload.expires_at) < new Date()) {
-      throw new Response("This link has expired", { status: 410 });
-    }
-  }
-
-  if (!upload.is_public && !isOwner) {
-    throw new Response("Not Found", { status: 404 });
-  }
-
-  // Check password protection (owner bypasses)
-  const needsPassword = !!upload.password_hash && !isOwner;
-  if (needsPassword) {
-    const { verifyCookieSignature } = await import("~/.server/file-password");
-    const cookieHeader = request.headers.get("Cookie") || "";
-    const pwCookieName = `pw_${upload.id}`;
-    const pwMatch = cookieHeader.match(new RegExp(`${pwCookieName}=([^;]+)`));
-    const pwCookieValid = pwMatch ? verifyCookieSignature(pwMatch[1], upload.id) : false;
-    if (!pwCookieValid) {
-      // Return minimal data for password gate
-      const sys = queryOne<any>("SELECT primary_color, background_pattern FROM system_settings LIMIT 1");
-      return { passwordRequired: true, fileName: params.fileName, originalName: upload.original_name, backgroundPattern: sys?.background_pattern || "none" };
-    }
+  const access = await checkAccess(upload, request);
+  if (!access.ok) {
+    if (access.reason === "expired") throw new Response("This link has expired", { status: 410, statusText: "This link has expired." });
+    if (access.reason === "missing") throw new Response("Not Found", { status: 404 });
+    // Return minimal data for password gate
+    const sys = queryOne<any>("SELECT primary_color, background_pattern FROM system_settings LIMIT 1");
+    return { passwordRequired: true, fileName: params.fileName, originalName: upload.original_name, backgroundPattern: sys?.background_pattern || "none" };
   }
 
   // Deduplicate view counts: only increment once per upload per visitor per hour
@@ -57,7 +36,13 @@ export async function loader({ params, request }: { params: { fileName: string }
 
   const baseUrl = getBaseUrl(request);
   const sys = queryOne<any>("SELECT primary_color, background_pattern, show_powered_by FROM system_settings LIMIT 1");
-  const data = { upload, baseUrl, primaryColor: sys?.primary_color || null, backgroundPattern: sys?.background_pattern || "none", showPoweredBy: sys?.show_powered_by !== 0 };
+  const shown = {
+    ...publicFields(upload),
+    webImage: isWebImage(upload.mime_type),
+    embed_title: upload.embed_title, embed_description: upload.embed_description, embed_color: upload.embed_color,
+    embed_author: upload.embed_author, embed_site_name: upload.embed_site_name, embed_logo_url: upload.embed_logo_url, username: upload.username,
+  };
+  const data = { upload: shown, baseUrl, primaryColor: sys?.primary_color || null, backgroundPattern: sys?.background_pattern || "none", showPoweredBy: sys?.show_powered_by !== 0 };
 
   if (setCookieHeader) {
     return new Response(JSON.stringify(data), {
@@ -78,7 +63,7 @@ export function meta({ loaderData: data }: { loaderData: any }) {
   const isVideo = upload.mime_type?.startsWith("video/");
   const isGif = upload.mime_type === "image/gif";
   const fileUrl = `${baseUrl}/api/files/${upload.file_path}`;
-  const ogImage = isImage ? fileUrl : upload.preview_path ? `${baseUrl}/api/files/${upload.preview_path}` : null;
+  const ogImage = isImage && upload.webImage ? fileUrl : upload.preview_path ? `${baseUrl}/api/files/${upload.preview_path}` : null;
   const safeColor = (c: string) => /^#[0-9a-fA-F]{3,8}$/.test(c) ? c : "#f97316";
   const siteName = upload.embed_site_name || "RXShare";
   const author = upload.embed_author || upload.username || null;
@@ -114,6 +99,8 @@ export default function Viewer() {
   const { upload, showPoweredBy } = data;
   const category = getMimeCategory(upload.mime_type);
   const fileUrl = `/api/files/${upload.file_path}`;
+  // HEIC and other phone formats only open in some browsers, so those show the converted version
+  const imageUrl = upload.webImage || !upload.display_path ? fileUrl : `/api/files/${upload.display_path}`;
 
   const [showQr, setShowQr] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState("");
@@ -161,7 +148,7 @@ export default function Viewer() {
 
       <main className="flex flex-1 items-start justify-center px-5 py-6 sm:px-8">
         <div className="w-full max-w-7xl overflow-hidden rounded-lg border border-border bg-card">
-          {category === "image" && <img src={fileUrl} alt={upload.original_name} className="mx-auto h-auto max-h-[calc(100vh-10rem)] w-auto max-w-full object-contain" />}
+          {category === "image" && <img src={imageUrl} alt={upload.original_name} className="mx-auto h-auto max-h-[calc(100vh-10rem)] w-auto max-w-full object-contain" />}
           {category === "video" && <video src={fileUrl} controls autoPlay className="mx-auto max-h-[calc(100vh-10rem)] w-full" />}
           {category === "audio" && <div className="p-6"><AudioPlayer src={fileUrl} title={upload.original_name} /></div>}
           {category === "pdf" && <iframe src={fileUrl} title={upload.original_name} className="h-[calc(100vh-10rem)] w-full" />}

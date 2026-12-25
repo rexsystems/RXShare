@@ -3,7 +3,9 @@ import crypto from "crypto";
 import { getSession } from "~/.server/session";
 import { query, queryOne, execute } from "~/.server/db";
 import { getStorage } from "~/.server/storage";
-import { generateThumbnails } from "~/.server/thumbnails";
+import { parseWallClock } from "~/.server/media/dates";
+import { mediaKind, resolveMime } from "~/.server/media/mime";
+import { MEDIA_VERSION, processMedia } from "~/.server/media/process";
 import { getBaseUrl } from "~/.server/base-url";
 import { rateLimit } from "~/.server/rate-limit";
 import { verifyApiToken } from "~/.server/auth";
@@ -39,12 +41,13 @@ export async function action({ request }: { request: Request }) {
   const captchaError = await verifyCaptcha(request, "upload");
   if (captchaError) return captchaError;
 
-  // Rate limit: 30 uploads per 10 minutes per IP
-  const limited = rateLimit("upload", request, 30, 10 * 60 * 1000);
-  if (limited) return limited;
-
   const auth = await authenticateRequest(request);
-  if (!auth) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!auth) {
+    // Only failed attempts are limited tightly: a phone sending its whole camera roll is normal use
+    return rateLimit("upload-unauthorized", request, 30, 10 * 60 * 1000) || Response.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const limited = rateLimit("upload", request, 6000, 10 * 60 * 1000);
+  if (limited) return limited;
   const { user, isApiToken } = auth;
 
   const settings = queryOne<any>("SELECT * FROM user_settings WHERE user_id = ?", [user.id]);
@@ -53,7 +56,10 @@ export async function action({ request }: { request: Request }) {
 
   const formData = await request.formData();
   const file = formData.get("file") as File | null;
-  if (!file) return Response.json({ error: "No file provided" }, { status: 400 });
+  if (!file || typeof file === "string") return Response.json({ error: "No file provided" }, { status: 400 });
+  // Photos uploaded to the library stay private whatever the account's default is; sharing is a separate step
+  const isPublic = formData.get("visibility") === "private" ? 0 : settings.default_public ? 1 : 0;
+  const mimeType = resolveMime(file.type, file.name);
 
   if (file.size > settings.max_upload_size) return Response.json({ error: "File too large" }, { status: 413 });
   if (settings.disk_used + file.size > settings.disk_quota) return Response.json({ error: "Quota exceeded" }, { status: 413 });
@@ -96,15 +102,6 @@ export async function action({ request }: { request: Request }) {
   const uploadId = nanoid();
   const now = new Date().toISOString();
 
-  // Generate thumbnail + preview for images (single read)
-  let thumbnailPath: string | null = null;
-  let previewPath: string | null = null;
-  try {
-    const thumbs = await generateThumbnails(filePath, file.type);
-    thumbnailPath = thumbs.thumbnailPath;
-    previewPath = thumbs.previewPath;
-  } catch {}
-
   // Auto-assign to ShareX folder for API token uploads
   let folderId: string | null = null;
   if (isApiToken) {
@@ -119,14 +116,19 @@ export async function action({ request }: { request: Request }) {
   }
 
   execute(
-    "INSERT INTO uploads (id, user_id, file_name, original_name, mime_type, file_size, file_path, thumbnail_path, preview_path, is_public, file_hash, folder_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    [uploadId, user.id, fileName, file.name, file.type || "application/octet-stream", file.size, filePath, thumbnailPath, previewPath, settings.default_public ? 1 : 0, fileHash, folderId, now, now]
+    "INSERT INTO uploads (id, user_id, file_name, original_name, mime_type, file_size, file_path, is_public, file_hash, folder_id, media_version, media_kind, taken_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [uploadId, user.id, fileName, file.name, mimeType, file.size, filePath, isPublic, fileHash, folderId, MEDIA_VERSION, mediaKind(mimeType), now.slice(0, 19), now, now]
+  );
+  // The browser sends when the file was last changed, for photos that carry no date of their own
+  const { thumbnailPath } = await processMedia(
+    { id: uploadId, file_path: filePath, mime_type: mimeType, original_name: file.name },
+    { data: buffer, fallbackDate: parseWallClock(formData.get("modified")) }
   );
 
   execute("UPDATE user_settings SET disk_used = disk_used + ? WHERE user_id = ?", [file.size, user.id]);
 
   logAudit("upload", { userId: user.id, targetType: "upload", targetId: uploadId, details: file.name, ip: getClientIp(request) });
-  dispatchWebhook("upload", { id: uploadId, fileName, originalName: file.name, size: file.size, mimeType: file.type });
+  dispatchWebhook("upload", { id: uploadId, fileName, originalName: file.name, size: file.size, mimeType });
 
   const baseUrl = getBaseUrl(request);
   return Response.json({

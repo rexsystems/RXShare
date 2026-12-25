@@ -12,8 +12,7 @@ export async function action({ request, params }: { request: Request; params: { 
   const csrfError = await validateCsrf(request);
   if (csrfError) return csrfError;
 
-  // Rate limit: 60 deletes per 10 minutes
-  const limited = rateLimit("delete", request, 60, 10 * 60 * 1000);
+  const limited = rateLimit("delete", request, 600, 10 * 60 * 1000);
   if (limited) return limited;
 
   const session = await getSession(request);

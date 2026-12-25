@@ -7,21 +7,12 @@ import { Readable } from "stream";
 import { stat } from "fs/promises";
 import { rateLimit } from "~/.server/rate-limit";
 import { validateCsrf } from "~/.server/csrf";
+import { allowedExts, findLogoFile, logoDir } from "~/.server/logo";
 
-const logoDir = join(process.cwd(), "data");
-const allowedExts = [".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico"];
 const mimeMap: Record<string, string> = {
   ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".ico": "image/x-icon",
 };
-
-function findLogoFile(): { path: string; ext: string } | null {
-  for (const ext of allowedExts) {
-    const filePath = join(logoDir, `logo${ext}`);
-    if (existsSync(filePath)) return { path: filePath, ext };
-  }
-  return null;
-}
 
 export async function action({ request }: { request: Request }) {
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });

@@ -1,33 +1,45 @@
+import { useEffect } from "react";
 import { Outlet, useLoaderData } from "react-router";
 import { getSession } from "~/.server/session";
 import { isAdmin } from "~/.server/auth";
 import { queryOne } from "~/.server/db";
+import { getFeatureFlagsMap } from "~/.server/features";
 import { DashboardLayout } from "~/components/DashboardLayout";
+import { UploadProvider } from "~/components/upload/UploadProvider";
 
 export async function loader({ request }: { request: Request }) {
   const session = await getSession(request);
   if (!session) throw new Response(null, { status: 302, headers: { Location: "/auth/login" } });
-  const systemSettings = queryOne<any>("SELECT * FROM system_settings LIMIT 1");
-  const userSettings = queryOne<any>("SELECT avatar_url, dashboard_layout FROM user_settings WHERE user_id = ?", [session.user.id]);
-  
+  const systemSettings = queryOne<any>(
+    "SELECT site_name, base_url, primary_color, accent_color, dashboard_layout, user_controlled_layout, logo_url, background_pattern FROM system_settings LIMIT 1"
+  );
+  const userSettings = queryOne<any>("SELECT avatar_url, dashboard_layout, max_upload_size, disk_quota, disk_used FROM user_settings WHERE user_id = ?", [session.user.id]);
+  const admin = isAdmin(session.user.id);
+
   // If user-controlled layout is enabled, override system layout with user's preference
   const effectiveSettings = { ...systemSettings };
   if (systemSettings?.user_controlled_layout && userSettings?.dashboard_layout) {
     effectiveSettings.dashboard_layout = userSettings.dashboard_layout;
   }
-  
+
   return {
     user: { ...session.user, avatar_url: userSettings?.avatar_url || null },
-    isAdmin: isAdmin(session.user.id),
+    isAdmin: admin,
     systemSettings: effectiveSettings,
+    features: getFeatureFlagsMap(admin),
+    maxUploadSize: userSettings?.max_upload_size ?? 104857600,
+    storage: { used: userSettings?.disk_used ?? 0, quota: userSettings?.disk_quota ?? 1073741824 },
   };
 }
 
 export default function DashboardLayoutRoute() {
-  const { user, isAdmin: admin, systemSettings } = useLoaderData<typeof loader>();
+  useEffect(() => { navigator.serviceWorker?.register("/sw.js").catch(() => {}); }, []);
+  const { user, isAdmin: admin, systemSettings, features, maxUploadSize, storage } = useLoaderData<typeof loader>();
   return (
-    <DashboardLayout user={user} systemSettings={systemSettings} isAdmin={admin}>
-      <Outlet context={{ user, systemSettings, isAdmin: admin }} />
-    </DashboardLayout>
+    <UploadProvider maxSize={maxUploadSize}>
+      <DashboardLayout user={user} systemSettings={systemSettings} isAdmin={admin} features={features} storage={storage}>
+        <Outlet context={{ user, systemSettings, isAdmin: admin, features }} />
+      </DashboardLayout>
+    </UploadProvider>
   );
 }

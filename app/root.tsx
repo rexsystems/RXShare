@@ -7,6 +7,8 @@ export const middleware = [securityHeaders];
 
 export const links: LinksFunction = () => [
   { rel: "icon", type: "image/svg+xml", href: "https://cdn.694206767.xyz/rexsystems/logo-transparent.svg" },
+  { rel: "manifest", href: "/manifest.webmanifest" },
+  { rel: "apple-touch-icon", href: "/api/app-icon/180" },
   { rel: "preconnect", href: "https://fonts.googleapis.com" },
   { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
   { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" },
@@ -19,6 +21,7 @@ export async function loader({ request }: { request: Request }) {
   const { generateCsrfToken, getCsrfFromCookie } = await import("~/.server/csrf");
   await import("~/.server/cleanup"); // Start cleanup jobs
   await initDatabaseAsync();
+  (await import("~/.server/media/backfill")).startBackfill();
   const url = new URL(request.url);
   const path = url.pathname;
   if (path.startsWith("/api/")) return null;
@@ -94,7 +97,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     <html lang="en" className="dark">
       <head>
         <meta charSet="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         {csrfToken && <meta name="csrf-token" content={csrfToken} />}
         <Meta />
         <Links />

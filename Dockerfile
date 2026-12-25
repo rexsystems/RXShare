@@ -19,7 +19,8 @@ FROM node:22-slim
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y openssl && rm -rf /var/lib/apt/lists/*
+# ffmpeg makes video thumbnails and reads their length, date and place
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ffmpeg && rm -rf /var/lib/apt/lists/*
 
 COPY package.json package-lock.json .npmrc ./
 COPY --from=builder /app/node_modules ./node_modules

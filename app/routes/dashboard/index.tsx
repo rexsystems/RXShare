@@ -1,70 +1,122 @@
-import { useState, useRef, useCallback, useEffect } from "react";
-import { useLoaderData, useRevalidator, useOutletContext } from "react-router";
+import { useState, useCallback, useEffect } from "react";
+import { useLoaderData, useRevalidator, useSearchParams } from "react-router";
 import { getSession } from "~/.server/session";
-import { query, queryOne, execute } from "~/.server/db";
+import { query, queryOne } from "~/.server/db";
 import { formatFileSize, formatRelativeDate, getMimeCategory } from "~/lib/utils-format";
 import { cn } from "~/lib/utils";
 import { useToast } from "~/components/ui/use-toast";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "~/components/ui/dialog";
-import { btnPrimary, btnSecondary, controlClass, PasswordField, SelectField, TextAreaField, TextField } from "~/components/form";
+import { btnPrimary, btnSecondary, CheckField, controlClass, PasswordField, SelectField, TextAreaField, TextField } from "~/components/form";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
 import { AudioPlayer } from "~/components/AudioPlayer";
+import { UploadButton } from "~/components/upload/UploadButton";
+import { useUploads, useUploadTarget, type UploadTarget } from "~/components/upload/UploadProvider";
+import { batch, copyText, downloadZip as saveZip } from "~/lib/library-api";
+import { formatDuration, mediaUrl } from "~/lib/photos";
 import { getCsrfToken } from "~/lib/csrf";
 import { isAdmin } from "~/.server/auth";
 import { getFeatureFlagsMap } from "~/.server/features";
+import { recountUsage } from "~/.server/trash";
+
+const PER_PAGE = 24;
+
+// The same groups getMimeCategory() makes in the browser, as SQL
+const CODE_TYPES = "'application/json', 'application/javascript', 'application/xml', 'application/typescript'";
+const TYPE_SQL: Record<string, string> = {
+  image: "mime_type LIKE 'image/%'", video: "mime_type LIKE 'video/%'", audio: "mime_type LIKE 'audio/%'",
+  pdf: "mime_type = 'application/pdf'", text: "mime_type LIKE 'text/%'", code: `mime_type IN (${CODE_TYPES})`,
+  other: `NOT (mime_type LIKE 'image/%' OR mime_type LIKE 'video/%' OR mime_type LIKE 'audio/%' OR mime_type LIKE 'text/%' OR mime_type = 'application/pdf' OR mime_type IN (${CODE_TYPES}))`,
+};
 
 export async function loader({ request }: { request: Request }) {
   const session = await getSession(request);
   if (!session) throw new Response(null, { status: 302, headers: { Location: "/auth/login" } });
-  const uploads = query<any>("SELECT * FROM uploads WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC", [session.user.id]);
-  const settings = queryOne<any>("SELECT * FROM user_settings WHERE user_id = ?", [session.user.id]);
-  const systemSettings = queryOne<any>("SELECT * FROM system_settings LIMIT 1");
-  const featureFlags = getFeatureFlagsMap(isAdmin(session.user.id));
+  const userId = session.user.id;
+  const params = new URL(request.url).searchParams;
 
-  // Reconcile disk_used with actual upload sizes to self-heal any drift
-  if (settings) {
-    const actual = uploads.reduce((acc: number, u: any) => acc + u.file_size, 0);
-    if (settings.disk_used !== actual) {
-      execute("UPDATE user_settings SET disk_used = ? WHERE user_id = ?", [actual, session.user.id]);
-      settings.disk_used = actual;
-    }
+  const where = ["user_id = ?", "deleted_at IS NULL"];
+  const args: any[] = [userId];
+  const q = (params.get("q") || "").trim().slice(0, 200);
+  if (q) {
+    const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    where.push("(original_name LIKE ? ESCAPE '\\' OR file_name LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\')");
+    args.push(like, like, like);
   }
+  const type = params.get("type") || "";
+  if (Object.hasOwn(TYPE_SQL, type)) where.push(TYPE_SQL[type]);
+  const status = params.get("status");
+  if (status === "public" || status === "private") where.push(`is_public = ${status === "public" ? 1 : 0}`);
+  const folder = params.get("folder");
+  if (folder) { where.push("folder_id = ?"); args.push(folder); }
 
-  return { uploads, settings, systemSettings, featureFlags };
+  const matching = queryOne<{ n: number }>(`SELECT COUNT(*) AS n FROM uploads WHERE ${where.join(" AND ")}`, args)!.n;
+  const totalPages = Math.max(1, Math.ceil(matching / PER_PAGE));
+  const page = Math.min(Math.max(1, Number.parseInt(params.get("page") || "1", 10) || 1), totalPages);
+  const uploads = query<any>(
+    `SELECT id, file_name, original_name, mime_type, file_size, file_path, is_public, views, downloads, created_at, expires_at, folder_id, description, duration,
+       thumbnail_path IS NOT NULL AS has_thumb, password_hash IS NOT NULL AS has_password
+     FROM uploads WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id LIMIT ? OFFSET ?`,
+    [...args, PER_PAGE, (page - 1) * PER_PAGE]
+  );
+
+  return {
+    uploads, matching, page, totalPages,
+    totals: queryOne<any>("SELECT COUNT(*) AS files, COALESCE(SUM(views), 0) AS views, COALESCE(SUM(downloads), 0) AS downloads FROM uploads WHERE user_id = ? AND deleted_at IS NULL", [userId]),
+    used: recountUsage(userId), // self-heals any drift in the stored counter
+    folders: query<any>("SELECT f.id, f.name, (SELECT COUNT(*) FROM uploads u WHERE u.folder_id = f.id AND u.deleted_at IS NULL) AS count FROM folders f WHERE f.user_id = ? ORDER BY f.created_at DESC", [userId]),
+    settings: queryOne<any>("SELECT disk_quota, max_upload_size, custom_path FROM user_settings WHERE user_id = ?", [userId]),
+    systemSettings: queryOne<any>("SELECT base_url FROM system_settings LIMIT 1"),
+    featureFlags: getFeatureFlagsMap(isAdmin(userId)),
+  };
 }
 
+export const meta = () => [{ title: "Files" }];
+
+const TARGET: UploadTarget = { label: "Files", media: false };
+
 export default function UploadsPage() {
-  const { uploads, settings, systemSettings, featureFlags } = useLoaderData<typeof loader>();
-  const { user } = useOutletContext<any>();
+  const { uploads, matching, page, totalPages, totals, used, folders, settings, systemSettings, featureFlags } = useLoaderData<typeof loader>();
   const { toast } = useToast();
   const revalidator = useRevalidator();
-  const [search, setSearch] = useState("");
+  const { finished } = useUploads();
+  useUploadTarget(TARGET);
+  const [params, setParams] = useSearchParams();
+  const [search, setSearch] = useState(params.get("q") ?? "");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
-  const [uploading, setUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const [dragActive, setDragActive] = useState(false);
   const [previewFile, setPreviewFile] = useState<any>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [zipping, setZipping] = useState(false);
+  const [working, setWorking] = useState(false);
   const [settingsFile, setSettingsFile] = useState<any>(null);
   const [filePassword, setFilePassword] = useState("");
+  const [removePassword, setRemovePassword] = useState(false);
   const [fileExpiry, setFileExpiry] = useState("");
   const [fileDescription, setFileDescription] = useState("");
-  const [folders, setFolders] = useState<any[]>([]);
-  const [newFolderName, setNewFolderName] = useState("");
-  const [activeFolder, setActiveFolder] = useState<string | null>(null);
   const [moveToFolderFile, setMoveToFolderFile] = useState<any>(null);
   const [showNewFolderDialog, setShowNewFolderDialog] = useState(false);
   const [newFolderDialogName, setNewFolderDialogName] = useState("");
   const [focusIndex, setFocusIndex] = useState(-1);
-  const [filterType, setFilterType] = useState<string>("");
-  const [filterStatus, setFilterStatus] = useState<string>("");
-  const [showFilters, setShowFilters] = useState(false);
-  const [page, setPage] = useState(1);
-  const perPage = 24;
+
+  // Search, filters and page live in the address, so Back and links work
+  const activeFolder = params.get("folder");
+  const filterType = params.get("type") ?? "";
+  const filterStatus = params.get("status") ?? "";
+  const setParam = useCallback((key: string, value: string | null) => {
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (value) next.set(key, value); else next.delete(key);
+      if (key !== "page") next.delete("page");
+      return next;
+    }, { replace: key !== "page", preventScrollReset: key !== "page" });
+    setFocusIndex(-1);
+  }, [setParams]);
+  useEffect(() => {
+    if (search.trim() === (params.get("q") ?? "")) return;
+    const timer = setTimeout(() => setParam("q", search.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+  useEffect(() => { if (finished) revalidator.revalidate(); }, [finished]);
 
   const toggleSelect = (id: string) => {
     setSelectedIds(prev => {
@@ -74,127 +126,65 @@ export default function UploadsPage() {
     });
   };
 
+  const pageSelected = uploads.length > 0 && uploads.every((u: any) => selectedIds.has(u.id));
   const selectAll = () => {
-    if (selectedIds.size === filteredUploads.length) setSelectedIds(new Set());
-    else setSelectedIds(new Set(filteredUploads.map((u: any) => u.id)));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const u of uploads) if (pageSelected) next.delete(u.id); else next.add(u.id);
+      return next;
+    });
   };
 
   const downloadZip = async () => {
-    if (selectedIds.size === 0) return;
-    setZipping(true);
-    try {
-      const res = await fetch("/api/download-zip", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...(getCsrfToken() ? { "X-CSRF-Token": getCsrfToken()! } : {}) },
-        body: JSON.stringify({ ids: Array.from(selectedIds) }),
-      });
-      if (!res.ok) { const d = await res.json(); throw new Error(d.error); }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a"); a.href = url; a.download = "rxshare-download.zip"; a.click();
-      URL.revokeObjectURL(url);
-      setSelectedIds(new Set());
-    } catch (err: any) { toast({ title: "Zip failed", description: err.message, variant: "destructive" }); }
-    finally { setZipping(false); }
+    setWorking(true);
+    try { await saveZip([...selectedIds], "rxshare-download.zip"); setSelectedIds(new Set()); }
+    catch (err: any) { toast({ title: "Zip failed", description: err.message, variant: "destructive" }); }
+    finally { setWorking(false); }
   };
 
-  const filteredUploads = uploads.filter((u: any) => {
-    const matchesSearch = u.original_name.toLowerCase().includes(search.toLowerCase()) || u.file_name.toLowerCase().includes(search.toLowerCase());
-    const matchesFolder = !activeFolder || u.folder_id === activeFolder;
-    const matchesType = !filterType || getMimeCategory(u.mime_type) === filterType;
-    const matchesStatus = !filterStatus || (filterStatus === "public" ? u.is_public : !u.is_public);
-    return matchesSearch && matchesFolder && matchesType && matchesStatus;
-  });
-
-  const totalPages = Math.ceil(filteredUploads.length / perPage);
-  const paginatedUploads = filteredUploads.slice((page - 1) * perPage, page * perPage);
-
-  // Reset page when filters change
-  useEffect(() => { setPage(1); }, [search, filterType, filterStatus, activeFolder]);
-
-  const totalSize = uploads.reduce((acc: number, u: any) => acc + u.file_size, 0);
-  const quota = settings?.disk_quota || 1073741824;
-  const usagePercent = Math.min((totalSize / quota) * 100, 100);
-
-  const handleUpload = useCallback(async (file: globalThis.File) => {
-    if (!settings) return;
-    if (file.size > settings.max_upload_size) {
-      toast({ title: "File too large", description: `Max size: ${formatFileSize(settings.max_upload_size)}`, variant: "destructive" }); return;
-    }
-    if (totalSize + file.size > quota) { toast({ title: "Quota exceeded", variant: "destructive" }); return; }
-    setUploading(true); setUploadProgress(0);
+  const deleteSelected = async () => {
+    setWorking(true);
     try {
-      const formData = new FormData(); formData.append("file", file);
-      const xhr = new XMLHttpRequest();
-      await new Promise<void>((resolve, reject) => {
-        xhr.upload.addEventListener("progress", (e) => { if (e.lengthComputable) setUploadProgress((e.loaded / e.total) * 100); });
-        xhr.addEventListener("load", () => { if (xhr.status >= 200 && xhr.status < 300) resolve(); else reject(new Error(JSON.parse(xhr.responseText)?.error || "Upload failed")); });
-        xhr.addEventListener("error", () => reject(new Error("Upload failed")));
-        xhr.open("POST", "/api/upload");
-        const csrfToken = getCsrfToken();
-        if (csrfToken) xhr.setRequestHeader("X-CSRF-Token", csrfToken);
-        xhr.send(formData);
-      });
-      revalidator.revalidate(); toast({ title: "File uploaded!", description: file.name });
-    } catch (err: any) { toast({ title: "Upload failed", description: err.message, variant: "destructive" }); }
-    finally { setUploading(false); setUploadProgress(0); }
-  }, [settings, totalSize, quota, revalidator, toast]);
+      const { count } = await batch("trash", selectedIds);
+      setSelectedIds(new Set());
+      revalidator.revalidate();
+      toast({ title: `Moved ${count} ${count === 1 ? "file" : "files"} to trash` });
+    } catch (err: any) { toast({ title: "Files not deleted", description: err.message, variant: "destructive" }); }
+    finally { setWorking(false); }
+  };
 
-  // Ctrl+V paste upload for images/gifs
-  useEffect(() => {
-    const handlePaste = (e: ClipboardEvent) => {
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      for (const item of Array.from(items)) {
-        if (item.type.startsWith("image/")) {
-          e.preventDefault();
-          const file = item.getAsFile();
-          if (file) {
-            const ext = file.type.split("/")[1]?.replace("jpeg", "jpg") || "png";
-            const named = new File([file], `paste-${Date.now()}.${ext}`, { type: file.type });
-            handleUpload(named);
-          }
-          return;
-        }
-      }
-    };
-    document.addEventListener("paste", handlePaste);
-    return () => document.removeEventListener("paste", handlePaste);
-  }, [handleUpload]);
+  const quota = settings?.disk_quota || 1073741824;
+  const usagePercent = Math.min((used / quota) * 100, 100);
 
   const copyLink = (fileName: string) => {
     const base = systemSettings?.base_url || window.location.origin;
     const path = settings?.custom_path || `v`;
-    navigator.clipboard.writeText(`${base}/${path}/${fileName}`);
-    toast({ title: "Link copied!" });
+    void copyText(`${base}/${path}/${fileName}`).then((ok) => toast({ title: ok ? "Link copied!" : "The browser did not allow copying" }));
   };
   const deleteUpload = async (upload: any) => {
     const res = await fetch(`/api/delete/${upload.id}`, { method: "DELETE", headers: { ...(getCsrfToken() ? { "X-CSRF-Token": getCsrfToken()! } : {}) } });
-    if (res.ok) { revalidator.revalidate(); toast({ title: "File deleted" }); }
+    if (res.ok) { revalidator.revalidate(); toast({ title: "Moved to trash" }); }
   };
-
-  // Fetch folders
-  useEffect(() => {
-    fetch("/api/folders").then(r => r.json()).then(d => { if (d.folders) setFolders(d.folders); }).catch(() => {});
-  }, []);
 
   // Keyboard shortcuts
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       // Don't trigger when typing in inputs
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
+      if (document.querySelector("[role=dialog]") && e.key !== "Escape") return;
+      const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
 
-      if (e.key === "j" || e.key === "ArrowDown") { e.preventDefault(); setFocusIndex(i => Math.min(i + 1, filteredUploads.length - 1)); }
-      if (e.key === "k" || e.key === "ArrowUp") { e.preventDefault(); setFocusIndex(i => Math.max(i - 1, 0)); }
-      if (e.key === "Enter" && focusIndex >= 0) { e.preventDefault(); setPreviewFile(filteredUploads[focusIndex]); }
+      if ((e.key === "j" && plain) || e.key === "ArrowDown") { e.preventDefault(); setFocusIndex(i => Math.min(i + 1, uploads.length - 1)); }
+      if ((e.key === "k" && plain) || e.key === "ArrowUp") { e.preventDefault(); setFocusIndex(i => Math.max(i - 1, 0)); }
+      if (e.key === "Enter" && focusIndex >= 0) { e.preventDefault(); setPreviewFile(uploads[focusIndex]); }
       if (e.key === "Escape") { setPreviewFile(null); setSelectedIds(new Set()); setFocusIndex(-1); }
-      if (e.key === "x" && focusIndex >= 0) { e.preventDefault(); toggleSelect(filteredUploads[focusIndex].id); }
+      if (e.key === "x" && plain && focusIndex >= 0) { e.preventDefault(); toggleSelect(uploads[focusIndex].id); }
       if (e.key === "a" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); selectAll(); }
-      if (e.key === "u") { e.preventDefault(); fileInputRef.current?.click(); }
-      if (e.key === "g") { e.preventDefault(); setViewMode("grid"); }
-      if (e.key === "l") { e.preventDefault(); setViewMode("list"); }
-      if (e.key === "Delete" && focusIndex >= 0) { e.preventDefault(); deleteUpload(filteredUploads[focusIndex]); }
-      if (e.key === "c" && focusIndex >= 0) { e.preventDefault(); copyLink(filteredUploads[focusIndex].file_name); }
+      if (e.key === "u" && plain) { e.preventDefault(); document.querySelector<HTMLInputElement>("[data-upload-input]")?.click(); }
+      if (e.key === "g" && plain) { e.preventDefault(); setViewMode("grid"); }
+      if (e.key === "l" && plain) { e.preventDefault(); setViewMode("list"); }
+      if (e.key === "Delete" && focusIndex >= 0) { e.preventDefault(); deleteUpload(uploads[focusIndex]); }
+      if (e.key === "c" && plain && focusIndex >= 0) { e.preventDefault(); copyLink(uploads[focusIndex].file_name); }
       if (e.key === "/" || (e.key === "k" && (e.ctrlKey || e.metaKey))) {
         e.preventDefault();
         document.getElementById("file-search")?.focus();
@@ -202,25 +192,27 @@ export default function UploadsPage() {
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [focusIndex, filteredUploads, selectAll, toggleSelect, deleteUpload, copyLink]);
+  }, [focusIndex, uploads, selectAll, toggleSelect, deleteUpload, copyLink]);
 
   const saveFileSettings = async () => {
     if (!settingsFile) return;
     const updates: any = {};
     if (fileExpiry) updates.expires_at = new Date(Date.now() + parseInt(fileExpiry) * 3600000).toISOString();
     if (fileExpiry === "0") updates.expires_at = null;
-    if (filePassword !== undefined) updates.password = filePassword || null;
+    // An empty password field means "leave it as it is"; removing protection is its own choice
+    if (removePassword) updates.password = null; else if (filePassword) updates.password = filePassword;
     if (fileDescription !== undefined) updates.description = fileDescription || null;
     const res = await fetch(`/api/uploads/${settingsFile.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", ...(getCsrfToken() ? { "X-CSRF-Token": getCsrfToken()! } : {}) },
       body: JSON.stringify(updates),
     });
-    if (res.ok) { setSettingsFile(null); setFilePassword(""); setFileExpiry(""); setFileDescription(""); revalidator.revalidate(); toast({ title: "File settings updated" }); }
+    if (res.ok) { setSettingsFile(null); revalidator.revalidate(); toast({ title: "File settings updated" }); }
+    else toast({ title: "Settings not saved", description: (await res.json().catch(() => null))?.error, variant: "destructive" });
   };
 
   const createFolder = async () => {
-    const name = newFolderDialogName.trim() || newFolderName.trim();
+    const name = newFolderDialogName.trim();
     if (!name) return;
     const res = await fetch("/api/folders", {
       method: "POST",
@@ -228,9 +220,7 @@ export default function UploadsPage() {
       body: JSON.stringify({ name }),
     });
     if (res.ok) {
-      const d = await res.json();
-      setFolders(prev => [d, ...prev]);
-      setNewFolderName("");
+      revalidator.revalidate();
       setNewFolderDialogName("");
       toast({ title: "Folder created" });
     }
@@ -243,8 +233,7 @@ export default function UploadsPage() {
       body: JSON.stringify({ id: folderId }),
     });
     if (res.ok) {
-      setFolders(prev => prev.filter(f => f.id !== folderId));
-      if (activeFolder === folderId) setActiveFolder(null);
+      if (activeFolder === folderId) setParam("folder", null); else revalidator.revalidate();
       toast({ title: "Folder deleted" });
     }
   };
@@ -259,15 +248,6 @@ export default function UploadsPage() {
     toast({ title: folderId ? "Moved to folder" : "Removed from folder" });
   };
 
-  const uploadMany = useCallback(async (files: FileList | File[]) => {
-    for (const f of Array.from(files)) await handleUpload(f);
-  }, [handleUpload]);
-
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault(); setDragActive(false);
-    if (e.dataTransfer.files.length) void uploadMany(e.dataTransfer.files);
-  }, [uploadMany]);
-
   const createShortLink = async (uploadId: string, fileName: string) => {
     const res = await fetch("/api/short-links", {
       method: "POST",
@@ -277,8 +257,8 @@ export default function UploadsPage() {
     if (res.ok) {
       const d = await res.json();
       const base = systemSettings?.base_url || window.location.origin;
-      navigator.clipboard.writeText(`${base}/s/${d.code}`);
-      toast({ title: "Short link copied!" });
+      const ok = await copyText(`${base}/s/${d.code}`);
+      toast({ title: ok ? "Short link copied!" : "Short link created", description: ok ? undefined : `${base}/s/${d.code}` });
     }
   };
   const toggleVisibility = async (upload: any) => {
@@ -288,10 +268,8 @@ export default function UploadsPage() {
 
   const ext = (name: string) => (name.includes(".") ? name.split(".").pop()!.toUpperCase().slice(0, 5) : "FILE");
   const hasFilters = !!(search || filterType || filterStatus || activeFolder);
-  const allSelected = filteredUploads.length > 0 && selectedIds.size === filteredUploads.length;
-  const totalViews = uploads.reduce((a: number, u: any) => a + (u.views || 0), 0);
-  const totalDownloads = uploads.reduce((a: number, u: any) => a + (u.downloads || 0), 0);
-  const clearFilters = () => { setSearch(""); setFilterType(""); setFilterStatus(""); setActiveFolder(null); };
+  const clearFilters = () => { setSearch(""); setParams({}, { replace: true }); };
+  const openSettings = (upload: any) => { setSettingsFile(upload); setFilePassword(""); setRemovePassword(false); setFileExpiry(""); setFileDescription(upload.description || ""); };
 
   const actionsMenu = (upload: any) => (
     <DropdownMenu>
@@ -304,7 +282,7 @@ export default function UploadsPage() {
         <DropdownMenuItem onClick={() => copyLink(upload.file_name)}>Copy link</DropdownMenuItem>
         {featureFlags.short_links && <DropdownMenuItem onClick={() => createShortLink(upload.id, upload.file_name)}>Copy short link</DropdownMenuItem>}
         <DropdownMenuItem onClick={() => toggleVisibility(upload)}>{upload.is_public ? "Make private" : "Make public"}</DropdownMenuItem>
-        <DropdownMenuItem onClick={() => { setSettingsFile(upload); setFilePassword(""); setFileExpiry(""); setFileDescription(upload.description || ""); }}>File settings</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => openSettings(upload)}>File settings</DropdownMenuItem>
         {featureFlags.folders && <DropdownMenuItem onClick={() => setMoveToFolderFile(upload)}>{upload.folder_id ? "Change folder" : "Move to folder"}</DropdownMenuItem>}
         <DropdownMenuItem onClick={() => deleteUpload(upload)} className="text-red-400 focus:text-red-300">Delete</DropdownMenuItem>
       </DropdownMenuContent>
@@ -312,7 +290,7 @@ export default function UploadsPage() {
   );
 
   const statusText = (u: any) => (
-    <span className="text-xs text-muted-foreground">{u.is_public ? "Public" : "Private"}{u.password_hash ? ", password" : ""}{u.expires_at ? ", expires" : ""}</span>
+    <span className="text-xs text-muted-foreground">{u.is_public ? "Public" : "Private"}{u.has_password ? ", password" : ""}{u.expires_at ? ", expires" : ""}</span>
   );
 
   return (
@@ -321,15 +299,15 @@ export default function UploadsPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Files</h1>
           <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground">
-            <div className="flex gap-1.5"><dt>Files</dt><dd className="text-foreground">{uploads.length}</dd></div>
-            <div className="flex gap-1.5"><dt>Views</dt><dd className="text-foreground">{totalViews.toLocaleString()}</dd></div>
-            <div className="flex gap-1.5"><dt>Downloads</dt><dd className="text-foreground">{totalDownloads.toLocaleString()}</dd></div>
+            <div className="flex gap-1.5"><dt>Files</dt><dd className="text-foreground">{totals.files.toLocaleString("en")}</dd></div>
+            <div className="flex gap-1.5"><dt>Views</dt><dd className="text-foreground">{totals.views.toLocaleString("en")}</dd></div>
+            <div className="flex gap-1.5"><dt>Downloads</dt><dd className="text-foreground">{totals.downloads.toLocaleString("en")}</dd></div>
           </dl>
         </div>
         <div className="w-full sm:w-72">
           <div className="flex justify-between text-sm">
             <span className="text-muted-foreground">Storage</span>
-            <span>{formatFileSize(totalSize)} of {formatFileSize(quota)}</span>
+            <span>{formatFileSize(used)} of {formatFileSize(quota)}</span>
           </div>
           <div
             role="progressbar" aria-label="Storage used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(usagePercent)}
@@ -340,42 +318,24 @@ export default function UploadsPage() {
         </div>
       </div>
 
-      <input ref={fileInputRef} type="file" multiple className="hidden" aria-label="Choose files to upload" onChange={(e) => { if (e.target.files?.length) void uploadMany(e.target.files); e.target.value = ""; }} />
-
-      <div
-        onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
-        onDragLeave={() => setDragActive(false)}
-        onDrop={handleDrop}
-        className={cn("flex flex-col items-start justify-between gap-3 rounded-lg border border-dashed p-4 sm:flex-row sm:items-center", dragActive ? "border-primary bg-primary/5" : "border-[var(--control-border)]")}
-      >
-        {uploading ? (
-          <div role="status" className="w-full">
-            <p className="text-sm">Uploading… {Math.round(uploadProgress)}%</p>
-            <div role="progressbar" aria-label="Upload progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(uploadProgress)} className="mt-2 h-1.5 overflow-hidden rounded-sm bg-white/10">
-              <div className="h-full bg-primary" style={{ width: `${uploadProgress}%` }} />
-            </div>
-          </div>
-        ) : (
-          <>
-            <p className="text-sm text-muted-foreground">
-              Drop files here, paste an image, or choose files. Up to {formatFileSize(settings?.max_upload_size || 104857600)} each.
-            </p>
-            <button type="button" className={btnPrimary} onClick={() => fileInputRef.current?.click()}>Choose files</button>
-          </>
-        )}
+      <div className="flex flex-col items-start justify-between gap-3 rounded-lg border border-dashed border-[var(--control-border)] p-4 sm:flex-row sm:items-center">
+        <p className="text-sm text-muted-foreground">
+          Drop files or folders anywhere on this page, paste an image, or choose files. Up to {formatFileSize(settings?.max_upload_size || 104857600)} each.
+        </p>
+        <UploadButton target={TARGET} label="Choose files" className="shrink-0" />
       </div>
 
       {featureFlags.folders && (
         <div role="group" aria-label="Folders" className="flex flex-wrap items-center gap-2">
-          <button type="button" aria-pressed={!activeFolder} onClick={() => setActiveFolder(null)}
+          <button type="button" aria-pressed={!activeFolder} onClick={() => setParam("folder", null)}
             className={cn("min-h-9 rounded-md border px-3 text-sm", !activeFolder ? "border-primary bg-primary/10" : "border-border text-muted-foreground hover:text-foreground")}>
             All files
           </button>
           {folders.map((f: any) => (
             <span key={f.id} className="inline-flex items-center">
-              <button type="button" aria-pressed={activeFolder === f.id} onClick={() => setActiveFolder(f.id)}
+              <button type="button" aria-pressed={activeFolder === f.id} onClick={() => setParam("folder", f.id)}
                 className={cn("min-h-9 rounded-l-md border px-3 text-sm", activeFolder === f.id ? "border-primary bg-primary/10" : "border-border text-muted-foreground hover:text-foreground")}>
-                {f.name} <span className="text-muted-foreground">({uploads.filter((u: any) => u.folder_id === f.id).length})</span>
+                {f.name} <span className="text-muted-foreground">({f.count})</span>
               </button>
               <button type="button" onClick={() => deleteFolder(f.id)} aria-label={`Delete folder ${f.name}`}
                 className="min-h-9 rounded-r-md border border-l-0 border-border px-2 text-sm text-muted-foreground hover:text-red-400">×</button>
@@ -395,12 +355,12 @@ export default function UploadsPage() {
         {featureFlags.advanced_search && (
           <>
             <label className="sr-only" htmlFor="filter-type">File type</label>
-            <select id="filter-type" value={filterType} onChange={(e) => setFilterType(e.target.value)} className={cn(controlClass, "w-auto")}>
+            <select id="filter-type" value={filterType} onChange={(e) => setParam("type", e.target.value)} className={cn(controlClass, "w-auto")}>
               <option value="">All types</option><option value="image">Images</option><option value="video">Video</option><option value="audio">Audio</option>
               <option value="text">Text</option><option value="code">Code</option><option value="pdf">PDF</option><option value="other">Other</option>
             </select>
             <label className="sr-only" htmlFor="filter-status">Visibility</label>
-            <select id="filter-status" value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} className={cn(controlClass, "w-auto")}>
+            <select id="filter-status" value={filterStatus} onChange={(e) => setParam("status", e.target.value)} className={cn(controlClass, "w-auto")}>
               <option value="">Any visibility</option><option value="public">Public</option><option value="private">Private</option>
             </select>
           </>
@@ -414,17 +374,18 @@ export default function UploadsPage() {
       {selectedIds.size > 0 && (
         <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-card px-4 py-2 text-sm">
           <span>{selectedIds.size} selected</span>
-          {featureFlags.zip_download && <button type="button" onClick={downloadZip} disabled={zipping} className="min-h-9 text-primary underline underline-offset-2 disabled:opacity-60">{zipping ? "Zipping…" : "Download as zip"}</button>}
+          {featureFlags.zip_download && <button type="button" onClick={downloadZip} disabled={working} className="min-h-9 text-primary underline underline-offset-2 disabled:opacity-60">{working ? "Working…" : "Download as zip"}</button>}
+          <button type="button" onClick={deleteSelected} disabled={working} className="min-h-9 text-red-400 underline underline-offset-2 disabled:opacity-60">Delete</button>
           <button type="button" onClick={() => setSelectedIds(new Set())} className="min-h-9 text-muted-foreground hover:text-foreground">Clear selection</button>
         </div>
       )}
 
-      {filteredUploads.length === 0 ? (
+      {matching === 0 ? (
         <div className="rounded-lg border border-border px-6 py-14 text-center">
-          {uploads.length === 0 ? (
+          {totals.files === 0 ? (
             <>
               <p className="font-medium">No files yet</p>
-              <p className="mt-1 text-sm text-muted-foreground">Drop a file above, paste an image, or press U to choose one.</p>
+              <p className="mt-1 text-sm text-muted-foreground">Drop a file here, paste an image, or press U to choose one.</p>
             </>
           ) : (
             <>
@@ -436,19 +397,21 @@ export default function UploadsPage() {
         </div>
       ) : viewMode === "grid" ? (
         <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {paginatedUploads.map((upload: any, i: number) => {
-            const isImage = getMimeCategory(upload.mime_type) === "image";
-            const globalIndex = (page - 1) * perPage + i;
+          {uploads.map((upload: any, i: number) => {
+            const video = getMimeCategory(upload.mime_type) === "video";
             return (
-              <li key={upload.id} className={cn("relative flex flex-col overflow-hidden rounded-lg border bg-card", selectedIds.has(upload.id) ? "border-primary" : "border-border", focusIndex === globalIndex && "outline outline-2 outline-primary")}>
+              <li key={upload.id} className={cn("relative flex flex-col overflow-hidden rounded-lg border bg-card", selectedIds.has(upload.id) ? "border-primary" : "border-border", focusIndex === i && "outline outline-2 outline-primary")}>
                 <label className="absolute left-2 top-2 z-10 flex size-9 items-center justify-center rounded-md bg-background/90">
                   <input type="checkbox" checked={selectedIds.has(upload.id)} onChange={() => toggleSelect(upload.id)} aria-label={`Select ${upload.original_name}`} className="size-4 accent-[var(--primary)]" />
                 </label>
                 <div className="absolute right-2 top-2 z-10">{actionsMenu(upload)}</div>
                 <button type="button" onClick={() => setPreviewFile(upload)} className="flex flex-1 flex-col text-left">
-                  <div className="flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-white/[0.04]">
-                    {isImage ? (
-                      <img src={`/api/files/${upload.thumbnail_path || upload.file_path}`} alt="" loading="lazy" width={300} height={225} className="h-full w-full object-contain" />
+                  <div className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-white/[0.04]">
+                    {upload.has_thumb ? (
+                      <>
+                        <img src={mediaUrl(upload.id, "thumb")} alt="" loading="lazy" width={300} height={225} className="h-full w-full object-contain" />
+                        {video && <span className="absolute bottom-2 right-2 rounded bg-black/70 px-1.5 py-0.5 text-xs font-medium tabular-nums text-white">{formatDuration(upload.duration) || "Video"}</span>}
+                      </>
                     ) : (
                       <span className="font-mono text-2xl text-muted-foreground">{ext(upload.original_name)}</span>
                     )}
@@ -469,7 +432,7 @@ export default function UploadsPage() {
             <thead className="border-b border-border text-muted-foreground">
               <tr>
                 <th scope="col" className="w-10 px-3 py-3">
-                  <input type="checkbox" checked={allSelected} onChange={selectAll} aria-label="Select all files" className="size-4 accent-[var(--primary)]" />
+                  <input type="checkbox" checked={pageSelected} onChange={selectAll} aria-label="Select all files on this page" className="size-4 accent-[var(--primary)]" />
                 </th>
                 <th scope="col" className="px-3 py-3 font-medium">Name</th>
                 <th scope="col" className="px-3 py-3 font-medium">Size</th>
@@ -479,8 +442,8 @@ export default function UploadsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {paginatedUploads.map((upload: any, i: number) => (
-                <tr key={upload.id} className={cn(selectedIds.has(upload.id) && "bg-primary/5", focusIndex === (page - 1) * perPage + i && "outline outline-2 -outline-offset-2 outline-primary")}>
+              {uploads.map((upload: any, i: number) => (
+                <tr key={upload.id} className={cn(selectedIds.has(upload.id) && "bg-primary/5", focusIndex === i && "outline outline-2 -outline-offset-2 outline-primary")}>
                   <td className="px-3 py-2"><input type="checkbox" checked={selectedIds.has(upload.id)} onChange={() => toggleSelect(upload.id)} aria-label={`Select ${upload.original_name}`} className="size-4 accent-[var(--primary)]" /></td>
                   <td className="max-w-xs px-3 py-2">
                     <button type="button" onClick={() => setPreviewFile(upload)} className="block min-h-9 max-w-full text-left">
@@ -499,14 +462,14 @@ export default function UploadsPage() {
         </div>
       )}
 
-      {filteredUploads.length > 0 && (
+      {matching > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 pb-6 text-sm text-muted-foreground">
-          <p>Showing {paginatedUploads.length} of {filteredUploads.length}</p>
+          <p>Showing {uploads.length} of {matching.toLocaleString("en")}</p>
           {totalPages > 1 && (
             <nav aria-label="Pagination" className="flex items-center gap-2">
-              <button type="button" className={btnSecondary} onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page === 1}>Previous</button>
+              <button type="button" className={btnSecondary} onClick={() => setParam("page", page > 2 ? String(page - 1) : null)} disabled={page === 1}>Previous</button>
               <span aria-live="polite">Page {page} of {totalPages}</span>
-              <button type="button" className={btnSecondary} onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={page === totalPages}>Next</button>
+              <button type="button" className={btnSecondary} onClick={() => setParam("page", String(page + 1))} disabled={page === totalPages}>Next</button>
             </nav>
           )}
         </div>
@@ -550,8 +513,11 @@ export default function UploadsPage() {
             )}
             {featureFlags.password_protection && (
               <PasswordField fieldId="fs-password" label="Password" optional value={filePassword} onChange={setFilePassword}
-                placeholder={settingsFile?.password_hash ? "Type a new one to change it" : "No password"}
-                hint={settingsFile?.password_hash ? "This file is password protected. Leave empty to keep it." : undefined} />
+                placeholder={settingsFile?.has_password ? "Type a new one to change it" : "No password"}
+                hint={settingsFile?.has_password ? "This file is password protected. Leave empty to keep it." : undefined} />
+            )}
+            {featureFlags.password_protection && !!settingsFile?.has_password && (
+              <CheckField label="Remove the password" checked={removePassword} onChange={setRemovePassword} />
             )}
             {featureFlags.folders && folders.length > 0 && (
               <SelectField fieldId="fs-folder" label="Folder" value={settingsFile?.folder_id || ""} onChange={(v) => moveToFolder(settingsFile.id, v || null)}
@@ -610,7 +576,7 @@ export default function UploadsPage() {
 function FilePreview({ upload }: { upload: any }) {
   const url = `/api/files/${upload.file_path}`;
   const category = getMimeCategory(upload.mime_type);
-  if (category === "image") return <img src={url} alt={upload.original_name} className="mx-auto max-h-[60vh] max-w-full rounded object-contain" />;
+  if (category === "image") return <img src={mediaUrl(upload.id, "display")} alt={upload.original_name} className="mx-auto max-h-[60vh] max-w-full rounded object-contain" />;
   if (category === "video") return <video src={url} controls className="mx-auto max-h-[60vh] max-w-full rounded" />;
   if (category === "audio") return <AudioPlayer src={url} title={upload.original_name} />;
   if (category === "pdf") return <iframe src={url} title={upload.original_name} className="h-[60vh] w-full rounded border border-border" />;

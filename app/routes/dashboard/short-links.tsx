@@ -20,7 +20,7 @@ export async function loader({ request }: { request: Request }) {
     [session.user.id]
   );
   const uploads = query<any>("SELECT id, original_name, file_name FROM uploads WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC", [session.user.id]);
-  const systemSettings = query<any>("SELECT * FROM system_settings LIMIT 1")[0];
+  const systemSettings = query<any>("SELECT base_url FROM system_settings LIMIT 1")[0];
   return { links, uploads, systemSettings };
 }
 

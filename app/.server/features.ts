@@ -22,6 +22,8 @@ const DEFAULTS: Omit<FeatureFlag, "enabled" | "members_enabled">[] = [
   { key: "custom_paths", label: "Custom URL Paths", description: "Users set custom vanity URLs" },
   { key: "zip_download", label: "Zip Download", description: "Download multiple files as zip" },
   { key: "qr_codes", label: "QR Codes", description: "Generate QR codes for shared files" },
+  { key: "photo_library", label: "Photo Library", description: "Timeline, albums, favorites, archive and duplicates for photos and videos" },
+  { key: "photo_map", label: "Photo Map", description: "Show photos on a map. Map images load from OpenStreetMap in the visitor's browser" },
 ];
 
 /** Ensure all default flags exist in DB */
@@ -46,7 +48,8 @@ export function getFeatureFlags(): FeatureFlag[] {
 /** Check if a feature is enabled (optionally check member access) */
 export function isFeatureEnabled(key: string, isAdmin: boolean = false): boolean {
   const flag = queryOne<FeatureFlag>("SELECT enabled, members_enabled FROM feature_flags WHERE key = ?", [key]);
-  if (!flag || !flag.enabled) return false;
+  if (!flag) return DEFAULTS.some((d) => d.key === key); // not seeded yet: every feature starts enabled
+  if (!flag.enabled) return false;
   if (isAdmin) return true;
   return !!flag.members_enabled;
 }

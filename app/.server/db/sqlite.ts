@@ -3,6 +3,8 @@ import { join } from "path";
 import { mkdirSync, existsSync } from "fs";
 import type { DatabaseAdapter, DbResult } from "./adapter";
 
+export const foldText = (s: unknown) => (typeof s === "string" ? s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase() : null);
+
 let instance: Database.Database | null = null;
 
 function getConnection(): Database.Database {
@@ -13,6 +15,8 @@ function getConnection(): Database.Database {
     instance = new Database(dbPath);
     instance.pragma("journal_mode = WAL");
     instance.pragma("foreign_keys = ON");
+    // fold('Reykjavík') = 'reykjavik': lets people search without typing accents
+    instance.function("fold", { deterministic: true }, (s: unknown) => foldText(s));
   }
   return instance;
 }

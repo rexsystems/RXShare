@@ -47,6 +47,10 @@ export function createLocalStorage(): StorageAdapter {
     },
     async readStream(filePath: string) {
       const full = safePath(filePath);
+      if (!isEncryptionEnabled()) {
+        const { size } = await stat(full);
+        return { stream: Readable.toWeb(createReadStream(full)) as ReadableStream<Uint8Array>, size };
+      }
       const raw = await readFile(full);
       const decrypted = decryptBuffer(raw);
       const stream = new ReadableStream<Uint8Array>({
@@ -94,6 +98,9 @@ export function createLocalStorage(): StorageAdapter {
     },
     getUrl(filePath: string) {
       return `/api/files/${filePath}`;
+    },
+    localPath(filePath: string) {
+      return isEncryptionEnabled() ? null : safePath(filePath);
     },
   };
 }

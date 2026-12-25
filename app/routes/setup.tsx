@@ -195,7 +195,7 @@ export default function Setup() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Could not create the admin account.");
 
-      navigate("/dashboard");
+      navigate("/");
     } catch (err: any) {
       setSubmitError(err?.message || "Setup failed. Check the details and try again.");
     } finally {

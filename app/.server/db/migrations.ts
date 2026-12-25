@@ -169,6 +169,33 @@ export function getMigrationUpdates(): string[] {
     "ALTER TABLE system_settings ADD COLUMN email_from TEXT",
     // Email verified flag
     "ALTER TABLE users ADD COLUMN email_verified INTEGER DEFAULT 0",
+    // Photo library. taken_at is wall-clock time at the camera, without a zone (see media/dates.ts)
+    "ALTER TABLE uploads ADD COLUMN media_version INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE uploads ADD COLUMN media_kind TEXT",
+    "ALTER TABLE uploads ADD COLUMN taken_at TEXT",
+    "ALTER TABLE uploads ADD COLUMN taken_at_manual INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE uploads ADD COLUMN display_path TEXT",
+    "ALTER TABLE uploads ADD COLUMN width INTEGER",
+    "ALTER TABLE uploads ADD COLUMN height INTEGER",
+    "ALTER TABLE uploads ADD COLUMN duration REAL",
+    "ALTER TABLE uploads ADD COLUMN animated INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE uploads ADD COLUMN thumbhash TEXT",
+    "ALTER TABLE uploads ADD COLUMN phash TEXT",
+    "ALTER TABLE uploads ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE uploads ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE uploads ADD COLUMN latitude REAL",
+    "ALTER TABLE uploads ADD COLUMN longitude REAL",
+    "ALTER TABLE uploads ADD COLUMN city TEXT",
+    "ALTER TABLE uploads ADD COLUMN country TEXT",
+    "ALTER TABLE uploads ADD COLUMN camera TEXT",
+    "ALTER TABLE uploads ADD COLUMN lens TEXT",
+    "ALTER TABLE uploads ADD COLUMN f_number REAL",
+    "ALTER TABLE uploads ADD COLUMN exposure REAL",
+    "ALTER TABLE uploads ADD COLUMN iso REAL",
+    "ALTER TABLE uploads ADD COLUMN focal_length REAL",
+    // Every row needs a date to sort by; the background job replaces it with the capture date where there is one
+    "UPDATE uploads SET taken_at = REPLACE(SUBSTR(created_at, 1, 19), ' ', 'T') WHERE taken_at IS NULL",
+    "UPDATE uploads SET media_kind = SUBSTR(mime_type, 1, 5) WHERE media_kind IS NULL AND SUBSTR(mime_type, 1, 6) IN ('image/', 'video/')",
   ];
 }
 
@@ -272,5 +299,64 @@ export function getNewTablesSQL(dbType: DbType): string[] {
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     )`,
     "CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_token ON password_reset_tokens(token)",
+    // Albums: a file can be in many, unlike folders
+    `CREATE TABLE IF NOT EXISTS albums (
+      id ${textType} PRIMARY KEY,
+      user_id ${textType} NOT NULL,
+      name ${textType} NOT NULL,
+      description ${textType},
+      cover_id ${textType},
+      created_at ${autoTs},
+      updated_at ${autoTs},
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )`,
+    `CREATE TABLE IF NOT EXISTS album_uploads (
+      album_id ${textType} NOT NULL,
+      upload_id ${textType} NOT NULL,
+      added_at ${autoTs},
+      PRIMARY KEY (album_id, upload_id),
+      FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE,
+      FOREIGN KEY (upload_id) REFERENCES uploads(id) ON DELETE CASCADE
+    )`,
+    // Share links open either one album (album_id) or a fixed selection (share_link_uploads)
+    `CREATE TABLE IF NOT EXISTS share_links (
+      id ${textType} PRIMARY KEY,
+      code ${textType} NOT NULL UNIQUE,
+      user_id ${textType} NOT NULL,
+      album_id ${textType},
+      title ${textType},
+      password_hash ${textType},
+      expires_at ${textType},
+      allow_download ${intBool} NOT NULL DEFAULT 1,
+      views ${intType} NOT NULL DEFAULT 0,
+      created_at ${autoTs},
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE
+    )`,
+    `CREATE TABLE IF NOT EXISTS share_link_uploads (
+      share_link_id ${textType} NOT NULL,
+      upload_id ${textType} NOT NULL,
+      PRIMARY KEY (share_link_id, upload_id),
+      FOREIGN KEY (share_link_id) REFERENCES share_links(id) ON DELETE CASCADE,
+      FOREIGN KEY (upload_id) REFERENCES uploads(id) ON DELETE CASCADE
+    )`,
+    // Groups the owner looked at on the Duplicates page and chose to keep
+    `CREATE TABLE IF NOT EXISTS kept_duplicates (
+      user_id ${textType} NOT NULL,
+      group_key ${textType} NOT NULL,
+      PRIMARY KEY (user_id, group_key),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )`,
+    "CREATE INDEX IF NOT EXISTS idx_uploads_timeline ON uploads(user_id, media_kind, taken_at)",
+    "CREATE INDEX IF NOT EXISTS idx_uploads_media_version ON uploads(media_version)",
+    // /api/files looks a stored file up by any of its paths to decide who may see it
+    "CREATE INDEX IF NOT EXISTS idx_uploads_file_path ON uploads(file_path)",
+    "CREATE INDEX IF NOT EXISTS idx_uploads_thumbnail_path ON uploads(thumbnail_path)",
+    "CREATE INDEX IF NOT EXISTS idx_uploads_preview_path ON uploads(preview_path)",
+    "CREATE INDEX IF NOT EXISTS idx_uploads_display_path ON uploads(display_path)",
+    "CREATE INDEX IF NOT EXISTS idx_album_uploads_upload ON album_uploads(upload_id)",
+    "CREATE INDEX IF NOT EXISTS idx_share_link_uploads_upload ON share_link_uploads(upload_id)",
+    "CREATE INDEX IF NOT EXISTS idx_albums_user_id ON albums(user_id)",
+    "CREATE INDEX IF NOT EXISTS idx_share_links_user_id ON share_links(user_id)",
   ];
 }

@@ -11,8 +11,7 @@ export async function action({ request, params }: { request: Request; params: { 
   const csrfError = await validateCsrf(request);
   if (csrfError) return csrfError;
 
-  // Rate limit: 60 visibility toggles per 10 minutes
-  const limited = rateLimit("uploads-patch", request, 60, 10 * 60 * 1000);
+  const limited = rateLimit("uploads-patch", request, 600, 10 * 60 * 1000);
   if (limited) return limited;
 
   const session = await getSession(request);
@@ -41,6 +40,9 @@ export async function action({ request, params }: { request: Request; params: { 
     execute("UPDATE uploads SET password_hash = ?, updated_at = ? WHERE id = ?", [hash, now, params.id]);
   }
   if (body.folder_id !== undefined) {
+    if (body.folder_id !== null && !queryOne("SELECT id FROM folders WHERE id = ? AND user_id = ?", [body.folder_id, session.user.id])) {
+      return Response.json({ error: "Folder not found" }, { status: 404 });
+    }
     execute("UPDATE uploads SET folder_id = ?, updated_at = ? WHERE id = ?", [body.folder_id, now, params.id]);
   }
   if (body.description !== undefined) {
