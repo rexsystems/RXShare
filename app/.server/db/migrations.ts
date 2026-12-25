@@ -5,9 +5,9 @@ import type { DbType } from "./adapter";
  * or with a default, and 64-bit integers for sizes. Times are stored as ISO text in both, so they compare and sort alike.
  */
 const TYPES: Record<DbType, Record<string, string>> = {
-  sqlite: { ID: "TEXT", KEY: "TEXT", STR: "TEXT", TEXT: "TEXT", TS: "TEXT", INT: "INTEGER", BIG: "INTEGER", REAL: "REAL", NOW: "(datetime('now'))" },
+  sqlite: { ID: "TEXT", KEY: "TEXT", STR: "TEXT", TEXT: "TEXT", TS: "TEXT", INT: "INTEGER", BIG: "INTEGER", REAL: "REAL", BYTES: "BLOB", NOW: "(datetime('now'))" },
   mysql: {
-    ID: "VARCHAR(64)", KEY: "VARCHAR(255)", STR: "VARCHAR(255)", TEXT: "TEXT", TS: "VARCHAR(32)", INT: "INT", BIG: "BIGINT", REAL: "DOUBLE",
+    ID: "VARCHAR(64)", KEY: "VARCHAR(255)", STR: "VARCHAR(255)", TEXT: "TEXT", TS: "VARCHAR(32)", INT: "INT", BIG: "BIGINT", REAL: "DOUBLE", BYTES: "VARBINARY(1024)",
     NOW: "(DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%d %H:%i:%s'))",
   },
 };
@@ -193,6 +193,37 @@ const TABLES: Record<string, string> = {
     group_key {KEY} NOT NULL,
     PRIMARY KEY (user_id, group_key),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE`,
+  // Smart search: what each photo shows, as 512 signed bytes. Without a vector the photo could not be read.
+  photo_vectors: `
+    upload_id {ID} PRIMARY KEY,
+    user_id {ID} NOT NULL,
+    version {INT} NOT NULL,
+    vector {BYTES},
+    FOREIGN KEY (upload_id) REFERENCES uploads(id) ON DELETE CASCADE`,
+  people: `
+    id {ID} PRIMARY KEY,
+    user_id {ID} NOT NULL,
+    name {STR},
+    cover_face_id {ID},
+    is_hidden {INT} NOT NULL DEFAULT 0,
+    created_at {TS} NOT NULL DEFAULT {NOW},
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE`,
+  // Position and size are fractions of the photo. fixed: the user decided who this is, or that it is nobody.
+  faces: `
+    id {ID} PRIMARY KEY,
+    user_id {ID} NOT NULL,
+    upload_id {ID} NOT NULL,
+    person_id {ID},
+    fixed {INT} NOT NULL DEFAULT 0,
+    x {REAL} NOT NULL,
+    y {REAL} NOT NULL,
+    w {REAL} NOT NULL,
+    h {REAL} NOT NULL,
+    score {REAL} NOT NULL,
+    vector {BYTES} NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (upload_id) REFERENCES uploads(id) ON DELETE CASCADE,
+    FOREIGN KEY (person_id) REFERENCES people(id) ON DELETE SET NULL`,
   // What backup apps see over WebDAV. The size stays when the upload is deleted, so the app does not send it again.
   backup_files: `
     id {ID} PRIMARY KEY,
@@ -271,6 +302,9 @@ const COLUMNS: [table: string, column: string, definition: string][] = [
   ["uploads", "iso", "{REAL}"],
   ["uploads", "focal_length", "{REAL}"],
   ["api_tokens", "scope", "{ID} NOT NULL DEFAULT 'upload'"],
+  ["system_settings", "smart_search", "{INT} NOT NULL DEFAULT 0"],
+  ["user_settings", "find_people", "{INT} NOT NULL DEFAULT 0"],
+  ["uploads", "faces_version", "{INT} NOT NULL DEFAULT 0"],
 ];
 
 const INDEXES: [name: string, table: string, columns: string][] = [
@@ -304,6 +338,11 @@ const INDEXES: [name: string, table: string, columns: string][] = [
   ["idx_albums_user_id", "albums", "user_id"],
   ["idx_share_links_user_id", "share_links", "user_id"],
   ["idx_backup_files_parent", "backup_files", "user_id, parent_key"],
+  ["idx_photo_vectors_user", "photo_vectors", "user_id"],
+  ["idx_faces_user", "faces", "user_id"],
+  ["idx_faces_upload", "faces", "upload_id"],
+  ["idx_faces_person", "faces", "person_id"],
+  ["idx_people_user", "people", "user_id"],
 ];
 
 /** Safe to repeat: they only touch rows from before the photo library */

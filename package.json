@@ -82,5 +82,8 @@
   },
   "overrides": {
     "minimatch": "^11.0.1"
+  },
+  "optionalDependencies": {
+    "onnxruntime-node": "^1.31.1"
   }
 }

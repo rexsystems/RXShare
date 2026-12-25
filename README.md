@@ -17,7 +17,8 @@ Self-hosted photo library and file sharing. Your camera roll on your own server,
 - **Timeline** of everything you uploaded, by the date it was taken. Tested with 30,000 photos; drag the years on the right edge to jump
 - **Albums, favorites, archive** and a **trash** you can restore from
 - **Share an album or a selection** with one link: optional password, expiry date, and view-only mode that hides location and camera details
-- **Search** by place, date, camera, album or file name ("rome 2025", "iphone august")
+- **People**: photos grouped by who is in them. You add the names ([optional](#people-and-smart-search))
+- **Search** by place, date, camera, album, person or file name ("rome 2025", "iphone august"), and by what a photo shows ("dog in the snow", "birthday cake")
 - **Map** of where photos were taken. City names are looked up offline, on your server
 - **On this day** from earlier years, plus slideshows
 - **Duplicates** found by how photos look, not only by identical files
@@ -51,10 +52,27 @@ Files uploaded before this version join the library by themselves: on the first 
 ## Phone backup
 
 1. In RXShare open **Settings, Phone backup**, name the phone and press **Add phone**. You get an address, a username and a password.
-2. On the phone, install an app that syncs to WebDAV. [PhotoSync](https://www.photosync-app.com) runs on iPhone and Android, [FolderSync](https://foldersync.io) on Android.
+2. On the phone, install an app that syncs to WebDAV. [PhotoSync](https://www.photosync-app.com) runs on iPhone and Android, [FolderSync](https://foldersync.io) on Android. In PhotoSync, full-quality and automatic transfers are part of the paid version.
 3. In the app, add a WebDAV server with those three details, pick the camera roll as the source, one-way sync, and turn on automatic transfer.
 
 Photos arrive in the timeline as private. The app can only add: deleting a photo on the phone keeps it in RXShare, and a photo you delete in RXShare is not sent again. Away from home the phone needs to reach your server, over HTTPS or a VPN such as Tailscale.
+
+## People and smart search
+
+Off until an admin opens **People** and presses **Find people in my photos**. Everything runs on your server: no photo, face or search leaves it.
+
+- Faces are grouped once somebody is in three photos. Each user turns this on for their own photos and is the only one who sees the result; turning it off deletes the face data and names.
+- Mistakes are fixable: merge two groups, or select photos and choose **This is not them**.
+- Search by content understands English and shows the closest matches, so expect a stray photo now and then.
+- While it reads photos it needs about 500 MB of memory. A photo takes a fraction of a second on a desktop processor, longer on small boards.
+
+The Docker image includes the models. Without Docker, copy them once into the data folder:
+
+```bash
+id=$(docker create ghcr.io/rexsystems/rxshare:models-1 -) && docker cp "$id":/ data/models && docker rm "$id"
+```
+
+or build them from their official sources with [`models/build.py`](models/build.py).
 
 ## One-Click Install
 
@@ -162,7 +180,7 @@ React Router 8 (SSR) · TypeScript · Tailwind CSS 4 · SQLite/MySQL · Sharp
 
 ## Credits
 
-Place names come from [GeoNames](https://www.geonames.org) (CC BY 4.0). Maps use [OpenStreetMap](https://www.openstreetmap.org/copyright) tiles, loaded by the visitor's browser when the map is opened; turn off **Photo Map** under Admin to stop that.
+People and smart search use OpenCLIP, YuNet and SFace, see [models/LICENSES.md](models/LICENSES.md). Place names come from [GeoNames](https://www.geonames.org) (CC BY 4.0). Maps use [OpenStreetMap](https://www.openstreetmap.org/copyright) tiles, loaded by the visitor's browser when the map is opened; turn off **Photo Map** under Admin, Features to stop that.
 
 ## License
 

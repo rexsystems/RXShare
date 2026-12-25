@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import {
-  Archive, Copy, Ellipsis, File, Heart, Images, Image as ImageIcon, Link2, Map as MapIcon, Settings, Share2, Shield, Trash2, type LucideIcon,
+  Archive, Copy, Ellipsis, File, Heart, Images, Image as ImageIcon, Link2, Map as MapIcon, ScanFace, Settings, Share2, Shield, Trash2, type LucideIcon,
 } from "lucide-react";
 import { formatFileSize, getAvatarUrl } from "~/lib/utils-format";
 import { DEFAULT_LOGO } from "~/lib/brand";
@@ -23,9 +23,10 @@ interface NavItem {
 const NAV: NavItem[] = [
   { label: "Photos", path: "/dashboard/photos", icon: ImageIcon, group: "Library", feature: "photo_library" },
   { label: "Albums", path: "/dashboard/albums", icon: Images, group: "Library", feature: "photo_library" },
+  { label: "People", path: "/dashboard/people", icon: ScanFace, group: "Library", feature: "photo_library" },
   { label: "Favorites", path: "/dashboard/favorites", icon: Heart, group: "Library", feature: "photo_library", minor: true },
-  { label: "Map", path: "/dashboard/map", icon: MapIcon, group: "Library", feature: "photo_map" },
   { label: "Files", path: "/dashboard", icon: File, group: "Library" },
+  { label: "Map", path: "/dashboard/map", icon: MapIcon, group: "Library", feature: "photo_map" },
   { label: "Shared links", path: "/dashboard/shared", icon: Share2, group: "Sharing", feature: "photo_library", minor: true },
   { label: "Short links", path: "/dashboard/short-links", icon: Link2, group: "Sharing", feature: "short_links", minor: true },
   { label: "Archive", path: "/dashboard/archive", icon: Archive, group: "Clean up", feature: "photo_library", minor: true },
@@ -42,7 +43,7 @@ const isActive = (itemPath: string, currentPath: string) =>
 /** The map fills everything around the navigation, without margins */
 const isFlush = (path: string) => path === "/dashboard/map";
 /** Photo pages use the whole window; lists and forms stay at a readable width. */
-const isWide = (path: string) => /^\/dashboard\/(photos|favorites|archive|trash|albums|map|duplicates)/.test(path);
+const isWide = (path: string) => /^\/dashboard\/(photos|favorites|archive|trash|albums|people|map|duplicates)/.test(path);
 
 interface ShellProps { children: ReactNode; user: any; systemSettings: any; isAdmin: boolean; features: Record<string, boolean>; storage: { used: number; quota: number } }
 

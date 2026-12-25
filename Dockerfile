@@ -14,6 +14,10 @@ RUN npm run build
 # Drop dev dependencies here, where the toolchain for native modules (better-sqlite3, sharp) exists
 RUN npm prune --omit=dev
 
+# The smart search runtime comes with builds for every system; keep the one for this image
+RUN cd node_modules/onnxruntime-node/bin/napi-v*/ && for os in *; do for arch in "$os"/*; do \
+      [ "$arch" = "linux/$(node -p process.arch)" ] || rm -rf "$arch"; done; done
+
 # --- Production ---
 FROM node:22-slim
 
@@ -22,11 +26,15 @@ WORKDIR /app
 # ffmpeg makes video thumbnails and reads their length, date and place
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ffmpeg && rm -rf /var/lib/apt/lists/*
 
+# Models for smart search and People. They change rarely, so this layer stays the same from one version to the next.
+COPY --from=ghcr.io/rexsystems/rxshare:models-1 / ./models/
+
 COPY package.json package-lock.json .npmrc server.js ./
 COPY --from=builder /app/node_modules ./node_modules
 
 COPY --from=builder /app/build ./build
 COPY --from=builder /app/public ./public
+COPY workers ./workers
 
 RUN mkdir -p /app/data
 

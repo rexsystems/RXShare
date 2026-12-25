@@ -59,8 +59,24 @@ for (const [file, type] of [["sample.heic", "image/heic"], ["sample.mp4", "video
   check(`${file} comes back unchanged`, original.equals(body));
 }
 
+// Smart search: the native runtime, the models in the image and the thread that uses them
+const people = async () => (await call("/api/people")).json();
+if (!check("smart search has its models", (({ supported, available }) => supported && available)((await people()).status), JSON.stringify((await people()).status))) process.exit(1);
+await post("/api/people", { action: "enable" });
+await post("/api/people", { action: "find", on: true });
+let smart;
+for (let i = 0; i < 120; i++) {
+  smart = (await people()).status;
+  if (smart.models.phase === "failed" || (smart.models.phase === "ready" && smart.remaining.vectors + smart.remaining.faces === 0)) break;
+  await new Promise((r) => setTimeout(r, 1000));
+}
+check("it reads the photos", smart.models.phase === "ready" && smart.remaining.vectors + smart.remaining.faces === 0, JSON.stringify(smart));
+const search = async (q) => (await (await call(`/api/library/buckets?q=${encodeURIComponent(q)}`)).json()).reduce((n, b) => n + b.count, 0);
+check('"mountains" finds the picture of mountains', (await search("mountains")) === 1, String(await search("mountains")));
+check('"birthday cake" finds nothing', (await search("birthday cake")) === 0);
+
 const { token } = await (await post("/api/tokens", { name: "phone", scope: "backup" })).json();
 const dav = (path, init) => fetch(`${base}/dav${path}`, { ...init, headers: { Authorization: `Basic ${Buffer.from(`smoke:${token}`).toString("base64")}`, ...init.headers } });
 check("phone backup accepts a file", (await dav("/Phone/note.txt", { method: "PUT", body: "hello" })).status === 201);
 check("and lists it", (await (await dav("/Phone/", { method: "PROPFIND", headers: { Depth: "1" } })).text()).includes("/dav/Phone/note.txt"));
-for (const path of ["/dashboard", "/dashboard/photos", "/dashboard/albums", "/dashboard/map", "/dashboard/settings", "/dashboard/admin"]) check(`${path} renders`, (await call(path)).status === 200);
+for (const path of ["/dashboard", "/dashboard/photos", "/dashboard/albums", "/dashboard/people", "/dashboard/map", "/dashboard/settings", "/dashboard/admin"]) check(`${path} renders`, (await call(path)).status === 200);

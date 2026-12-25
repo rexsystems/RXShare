@@ -5,3 +5,5 @@ data
 .git
 *.md
 stitch-design-export
+models/out
+models/out-work

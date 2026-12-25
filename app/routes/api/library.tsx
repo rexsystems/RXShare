@@ -1,3 +1,4 @@
+import { peopleIn } from "~/.server/ai/people";
 import { fail, idList, readJson, requireUser } from "~/.server/api";
 import { query, queryOne } from "~/.server/db";
 import { inList } from "~/.server/db/dialect";
@@ -26,7 +27,7 @@ export async function loader({ request, params }: { request: Request; params: { 
       const row = await queryOne<any>("SELECT * FROM uploads WHERE id = ? AND user_id = ?", [q.get("id") || "", user.id]);
       if (!row) return fail("Not found", 404);
       const albums = await query<any>("SELECT a.id, a.name FROM album_uploads au JOIN albums a ON a.id = au.album_id WHERE au.upload_id = ? ORDER BY a.name", [row.id]);
-      return Response.json(toDetails(row, albums));
+      return Response.json(toDetails(row, albums, await peopleIn(user.id, row.id)));
     }
   }
   return fail("Not found", 404);

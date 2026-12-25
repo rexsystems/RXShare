@@ -1,4 +1,5 @@
 import { execute, query } from "~/.server/db";
+import { wakeIndexer } from "~/.server/ai/indexer";
 import { mediaKind, resolveMime } from "./mime";
 import { MEDIA_VERSION, processMedia } from "./process";
 
@@ -32,5 +33,7 @@ let started = false;
 export function startBackfill() {
   if (started) return;
   started = true;
-  setTimeout(() => { run().catch((err) => console.warn("[rxshare] Photo library backfill stopped:", err?.message)); }, 1000).unref();
+  setTimeout(() => {
+    run().catch((err) => console.warn("[rxshare] Photo library backfill stopped:", err?.message)).finally(wakeIndexer); // smart search reads the thumbnails made here
+  }, 1000).unref();
 }

@@ -17,6 +17,7 @@ interface PhotoBrowserProps {
   source: TimelineSource;
   view: LibraryView;
   album?: { id: string; name: string };
+  person?: { id: string; name: string | null };
   /** choosing photos to put into this album */
   pickFor?: { id: string; name: string };
   onPicked?: () => void;
@@ -32,7 +33,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : "Something wen
 const failed = (title: string, e: unknown) => toast({ title, description: message(e), variant: "destructive" });
 
 /** Timeline, selection, viewer and every action on photos. All library pages are this with a different source. */
-export function PhotoBrowser({ source, view, album, pickFor, onPicked, baseUrl, showMap, empty, onChanged, slideshow }: PhotoBrowserProps) {
+export function PhotoBrowser({ source, view, album, person, pickFor, onPicked, baseUrl, showMap, empty, onChanged, slideshow }: PhotoBrowserProps) {
   const data = useTimeline(source);
   const { loaded, load, neighbor, patch, remove, refresh } = data;
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -184,6 +185,17 @@ export function PhotoBrowser({ source, view, album, pickFor, onPicked, baseUrl, 
         await batch(action, all, { albumId: album!.id });
         await drop(ids);
         undoable(`Removed ${n} from ${album!.name}`, () => batch("add_to_album", all, { albumId: album!.id }));
+        return;
+      case "not_them": {
+        await api("POST", "/api/people", { action: "not_them", id: person!.id, uploads: all });
+        await drop(ids);
+        toast({ title: `${n} taken out` });
+        return;
+      }
+      case "face":
+        await api("PATCH", "/api/people", { id: person!.id, coverOf: all[0] });
+        toast({ title: "Picture changed" });
+        onChanged?.();
         return;
       case "cover":
         await api("PATCH", "/api/albums", { id: album!.id, coverId: all[0] });

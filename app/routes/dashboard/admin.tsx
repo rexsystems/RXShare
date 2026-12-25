@@ -4,6 +4,7 @@ import { getSession } from "~/.server/session";
 import { isAdmin } from "~/.server/auth";
 import { query, queryOne } from "~/.server/db";
 import { formatFileSize, getAvatarUrl } from "~/lib/utils-format";
+import { SmartSearchSwitch } from "~/components/people/SmartSearch";
 import { formatLimit } from "~/lib/limits";
 import { cn } from "~/lib/utils";
 import { useToast } from "~/components/ui/use-toast";
@@ -32,6 +33,7 @@ export default function AdminPage() {
     { id: "analytics", label: "Analytics", icon: "analytics" },
     { id: "users", label: "Users", icon: "manage_accounts" },
     { id: "settings", label: "General", icon: "settings" },
+    { id: "features", label: "Features", icon: "toggle_on" },
     { id: "security", label: "Security", icon: "shield" },
     { id: "design", label: "Design", icon: "palette" },
     { id: "audit", label: "Audit Log", icon: "history" },
@@ -1223,6 +1225,7 @@ function FeaturesTab({ toast }: any) {
     <div className="mt-6 space-y-4">
       <p className="text-muted-foreground text-sm mb-4">Enable or disable features globally. When a feature is enabled, you can also control whether regular members have access or only admins.</p>
       <div className="grid gap-3">
+        <SmartSearchSwitch />
         {flags.map((flag: any) => (
           <div key={flag.key} className="bg-card border border-border rounded-md p-5 flex items-center justify-between gap-4 hover:border-border transition-colors">
             <div className="flex-1 min-w-0">

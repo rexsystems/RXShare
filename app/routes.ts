@@ -15,6 +15,8 @@ export default [
     route("dashboard/trash", "routes/dashboard/trash.tsx"),
     route("dashboard/albums", "routes/dashboard/albums.tsx"),
     route("dashboard/albums/:id", "routes/dashboard/album.tsx"),
+    route("dashboard/people", "routes/dashboard/people.tsx"),
+    route("dashboard/people/:id", "routes/dashboard/person.tsx"),
     route("dashboard/map", "routes/dashboard/map.tsx"),
     route("dashboard/duplicates", "routes/dashboard/duplicates.tsx"),
     route("dashboard/shared", "routes/dashboard/shared.tsx"),
@@ -73,6 +75,8 @@ export default [
   route("api/albums/:id/download", "routes/api/albums.$id.download.tsx"),
   route("api/shares", "routes/api/shares.tsx"),
   route("api/share/:code", "routes/api/share.$code.tsx"),
+  route("api/people", "routes/api/people.tsx"),
+  route("api/people/face/:id", "routes/api/people.face.$id.tsx"),
   route("api/duplicates", "routes/api/duplicates.tsx"),
   // Installable app
   route("share-target", "routes/share-target.tsx"),

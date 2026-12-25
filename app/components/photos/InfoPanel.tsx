@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
-import { Aperture, CalendarDays, HardDrive, Images, Lock, MapPin, Pencil, X } from "lucide-react";
+import { Aperture, CalendarDays, HardDrive, Images, Lock, MapPin, Pencil, ScanFace, X } from "lucide-react";
 import { toast } from "~/hooks/use-toast";
 import { api, batch } from "~/lib/library-api";
-import { clockTime, formatDuration, longDate, type Asset, type AssetDetails } from "~/lib/photos";
+import { clockTime, faceUrl, formatDuration, longDate, type Asset, type AssetDetails } from "~/lib/photos";
 import { formatFileSize } from "~/lib/utils-format";
 import { controlClass, linkClass } from "~/components/form";
 import { MapView } from "./MapView";
@@ -123,6 +123,21 @@ export function InfoPanel({ asset, share, editable, showMap, onClose, onDateChan
             <Row icon={Lock}>
               <p className="font-medium">{ready.isPublic ? "Anyone with the link" : "Only you"}</p>
               <p className="text-muted-foreground">{ready.isPublic ? <a href={`/v/${ready.fileName}`} target="_blank" rel="noopener noreferrer" className={linkClass}>Open its public page</a> : "Visible to others only through links you share."}</p>
+            </Row>
+          )}
+
+          {!!ready.people?.length && (
+            <Row icon={ScanFace}>
+              <ul className="flex flex-wrap gap-x-4 gap-y-3">
+                {ready.people.map((p) => (
+                  <li key={p.faceId}>
+                    <Link to={`/dashboard/people/${p.id}`} className="block w-16 rounded-md text-center">
+                      <img src={faceUrl(p.faceId)} alt="" width={56} height={56} className="mx-auto size-14 rounded-full object-cover" />
+                      <span className="mt-1 block truncate text-xs">{p.name ?? <span className="text-primary">Add a name</span>}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
             </Row>
           )}
 

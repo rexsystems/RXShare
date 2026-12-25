@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { query, queryOne } from "~/.server/db";
-import { likeFold, likeTerm } from "~/.server/db/dialect";
+import { photosShowing } from "~/.server/ai/search";
+import { foldText, inList, likeFold, likeTerm } from "~/.server/db/dialect";
 import { isWebImage } from "~/.server/media/mime";
 import type { AlbumSummary, Asset, AssetDetails, Bucket, ShareSummary } from "~/lib/photos";
 
@@ -27,23 +28,69 @@ export function toAsset(r: any): Asset {
   };
 }
 
-export function toDetails(r: any, albums: { id: string; name: string }[]): AssetDetails {
+export function toDetails(r: any, albums: { id: string; name: string }[], people?: AssetDetails["people"]): AssetDetails {
   return {
     id: r.id, name: r.original_name, description: r.description, mime: r.mime_type, size: r.file_size,
     width: r.width, height: r.height, duration: r.duration, takenAt: r.taken_at, uploadedAt: r.created_at,
     camera: r.camera, lens: r.lens, fNumber: r.f_number, exposure: r.exposure, iso: r.iso, focalLength: r.focal_length,
     latitude: r.latitude, longitude: r.longitude, city: r.city, country: r.country,
-    isPublic: !!r.is_public, fileName: r.file_name, albums,
+    isPublic: !!r.is_public, fileName: r.file_name, albums, people,
   };
 }
 
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
+/** The date a word stands for, as a condition: "august", "2025", "2025-08" */
+function dateCondition(word: string): [sql: string, value: string][] {
+  const out: [string, string][] = [];
+  const month = word.length >= 3 ? MONTHS.findIndex((m) => m.startsWith(word)) : -1;
+  if (month >= 0) out.push(["SUBSTR(u.taken_at, 6, 2) = ?", String(month + 1).padStart(2, "0")]);
+  if (/^\d{4}(-\d{2}){0,2}$/.test(word)) out.push(["u.taken_at LIKE ?", `${word}%`]);
+  return out;
+}
+
 /**
- * Turns the query string of a library page into SQL. Every word of a search has to match something:
- * the name, description, place, camera, an album, or the date ("august 2026", "2025", "iphone roma").
+ * Places, cameras, albums and people of this account: a search for one of these means exactly that, not a look-alike
+ * picture. Whole words only, or the start of one from four letters on, so "cat" is not taken for Catania.
  */
-export function libraryWhere(userId: string, params: URLSearchParams): { from: string; where: string; args: any[] } {
+async function isKnownName(userId: string, words: string[]): Promise<boolean> {
+  if (words.length === 0) return false;
+  const rows = [
+    ...await query<any>("SELECT DISTINCT city AS a, country AS b, camera AS c FROM uploads WHERE user_id = ? AND (city IS NOT NULL OR camera IS NOT NULL)", [userId]),
+    ...await query<any>("SELECT name AS a FROM albums WHERE user_id = ?", [userId]),
+    ...await query<any>("SELECT name AS a FROM people WHERE user_id = ? AND name IS NOT NULL", [userId]),
+  ];
+  const names = new Set(rows.flatMap((r) => [r.a, r.b, r.c]).flatMap((n) => foldText(n)?.split(/[^\p{L}\p{N}]+/u) ?? []));
+  return words.map((w) => foldText(w)!).every((w) => names.has(w) || (w.length >= 4 && [...names].some((n) => n.startsWith(w))));
+}
+
+const recent = new Map<string, { ids: Promise<string[]>; until: number }>();
+/** What a search finds by looking at the pictures. Kept for a minute, because the timeline asks again for every month. */
+function picturesFor(userId: string, words: string[]): Promise<string[]> {
+  const subject = words.filter((w) => dateCondition(w).length === 0);
+  const key = JSON.stringify([userId, subject]);
+  const known = recent.get(key);
+  if (known && known.until > Date.now()) return known.ids;
+  const ids = isKnownName(userId, subject).then((name) => (name || subject.length === 0 ? [] : photosShowing(userId, subject.join(" "))));
+  if (recent.size > 200) recent.clear();
+  recent.set(key, { ids, until: Date.now() + 60_000 });
+  return ids;
+}
+
+const searchWords = (params: URLSearchParams) => (params.get("q") || "").trim().toLowerCase().slice(0, 200).split(/\s+/).filter(Boolean).slice(0, 8);
+
+/** True when a search found photos by what they show, so the page can say so */
+export const foundByPicture = async (userId: string, params: URLSearchParams) => {
+  const words = searchWords(params);
+  return words.length > 0 && (await picturesFor(userId, words)).length > 0;
+};
+
+/**
+ * Turns the query string of a library page into SQL. Every word of a search has to match something: the name,
+ * description, place, camera, an album, a person, or the date ("august 2026", "iphone roma"). With smart search on,
+ * photos that show what the words describe count as well.
+ */
+export async function libraryWhere(userId: string, params: URLSearchParams): Promise<{ from: string; where: string; args: any[] }> {
   const view = params.get("view") || "timeline";
   let from = "uploads u";
   const cond = ["u.user_id = ?"];
@@ -64,24 +111,42 @@ export function libraryWhere(userId: string, params: URLSearchParams): { from: s
   const type = params.get("type");
   if (type === "image" || type === "video") { cond.push("u.media_kind = ?"); args.push(type); }
 
-  const q = (params.get("q") || "").trim().toLowerCase().slice(0, 200);
-  for (const word of q.split(/\s+/).filter(Boolean).slice(0, 8)) {
-    const like = likeTerm(word);
-    const any = ["original_name", "description", "city", "country", "camera"].map((c) => likeFold(`u.${c}`));
-    const values: any[] = [like, like, like, like, like];
-    any.push(`EXISTS (SELECT 1 FROM album_uploads xa JOIN albums a ON a.id = xa.album_id WHERE xa.upload_id = u.id AND ${likeFold("a.name")})`);
-    values.push(like);
-    const month = word.length >= 3 ? MONTHS.findIndex((m) => m.startsWith(word)) : -1;
-    if (month >= 0) { any.push("SUBSTR(u.taken_at, 6, 2) = ?"); values.push(String(month + 1).padStart(2, "0")); }
-    if (/^\d{4}(-\d{2}){0,2}$/.test(word)) { any.push("u.taken_at LIKE ?"); values.push(`${word}%`); }
-    cond.push(`(${any.join(" OR ")})`);
-    args.push(...values);
+  if (view === "person") {
+    cond.push("EXISTS (SELECT 1 FROM faces f WHERE f.upload_id = u.id AND f.person_id = ?)");
+    args.push(params.get("person") || "");
+  }
+
+  const words = searchWords(params);
+  if (words.length) {
+    const byText: string[] = [];
+    const textArgs: any[] = [];
+    for (const word of words) {
+      const like = likeTerm(word);
+      const any = ["original_name", "description", "city", "country", "camera"].map((c) => likeFold(`u.${c}`));
+      const values: any[] = [like, like, like, like, like];
+      any.push(`EXISTS (SELECT 1 FROM album_uploads xa JOIN albums a ON a.id = xa.album_id WHERE xa.upload_id = u.id AND ${likeFold("a.name")})`);
+      any.push(`EXISTS (SELECT 1 FROM faces xf JOIN people p ON p.id = xf.person_id WHERE xf.upload_id = u.id AND ${likeFold("p.name")})`);
+      values.push(like, like);
+      for (const [sql, value] of dateCondition(word)) { any.push(sql); values.push(value); }
+      byText.push(`(${any.join(" OR ")})`);
+      textArgs.push(...values);
+    }
+    const pictures = await picturesFor(userId, words);
+    if (pictures.length) {
+      const dates = words.map(dateCondition).filter((d) => d.length);
+      const when = dates.map((d) => ` AND (${d.map(([sql]) => sql).join(" OR ")})`).join("");
+      cond.push(`((${byText.join(" AND ")}) OR (u.id IN ${inList(pictures)}${when}))`);
+      args.push(...textArgs, ...pictures, ...dates.flat().map(([, value]) => value));
+    } else {
+      cond.push(...byText);
+      args.push(...textArgs);
+    }
   }
   return { from, where: cond.join(" AND "), args };
 }
 
 export async function getBuckets(userId: string, params: URLSearchParams): Promise<Bucket[]> {
-  const { from, where, args } = libraryWhere(userId, params);
+  const { from, where, args } = await libraryWhere(userId, params);
   return await query<Bucket>(
     `SELECT SUBSTR(u.taken_at, 1, 7) AS month, COUNT(*) AS count, ROUND(SUM(${RATIO}), 2) AS ratios, COUNT(DISTINCT SUBSTR(u.taken_at, 1, 10)) AS days
      FROM ${from} WHERE ${where} GROUP BY 1 ORDER BY 1 DESC`,
@@ -90,7 +155,7 @@ export async function getBuckets(userId: string, params: URLSearchParams): Promi
 }
 
 export async function getBucketAssets(userId: string, params: URLSearchParams, month: string): Promise<Asset[]> {
-  const { from, where, args } = libraryWhere(userId, params);
+  const { from, where, args } = await libraryWhere(userId, params);
   return (await query(
     `SELECT ${ASSET_COLUMNS} FROM ${from} WHERE ${where} AND u.taken_at >= ? AND u.taken_at < ? ORDER BY u.taken_at DESC, u.id`,
     [...args, month, `${month}~`] // "~" sorts after every digit and dash, so this is a prefix match the index can use

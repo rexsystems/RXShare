@@ -3,7 +3,8 @@ import { useLoaderData, useNavigate, useOutletContext, useSearchParams } from "r
 import { Play, Search, X } from "lucide-react";
 import { requirePage } from "~/.server/api";
 import { queryOne } from "~/.server/db";
-import { getBuckets } from "~/.server/library";
+import { smartSearchOn } from "~/.server/ai/indexer";
+import { foundByPicture, getBuckets } from "~/.server/library";
 import { btnSecondary, controlClass } from "~/components/form";
 import { Memories } from "~/components/photos/Memories";
 import { Empty } from "~/components/photos/PageHeader";
@@ -24,7 +25,7 @@ export async function loader({ request }: { request: Request }) {
   if (type === "image" || type === "video") query.set("type", type);
   const addTo = params.get("addTo");
   const album = addTo ? await queryOne<{ id: string; name: string }>("SELECT id, name FROM albums WHERE id = ? AND user_id = ?", [addTo, user.id]) ?? null : null;
-  return { query: query.toString(), buckets: await getBuckets(user.id, query), album };
+  return { query: query.toString(), buckets: await getBuckets(user.id, query), album, smart: await smartSearchOn(), byPicture: !!q && await foundByPicture(user.id, query) };
 }
 
 export const meta = () => [{ title: "Photos" }];
@@ -33,7 +34,7 @@ const TARGET: UploadTarget = { label: "Photos", media: true };
 const TYPES = [{ value: "", label: "All" }, { value: "image", label: "Photos" }, { value: "video", label: "Videos" }];
 
 export default function PhotosPage() {
-  const { query, buckets, album } = useLoaderData<typeof loader>();
+  const { query, buckets, album, smart, byPicture } = useLoaderData<typeof loader>();
   const { systemSettings, features } = useOutletContext<any>();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
@@ -87,7 +88,7 @@ export default function PhotosPage() {
         <div className="relative min-w-0 flex-1 basis-64 sm:max-w-lg">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <label htmlFor="photo-search" className="sr-only">Search photos</label>
-          <input id="photo-search" type="search" value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" placeholder="Search a place, date, camera or name" className={cn(controlClass, "pl-9 pr-10 [&::-webkit-search-cancel-button]:hidden")} />
+          <input id="photo-search" type="search" value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" placeholder={smart ? "Search what is in the photo, a person, place or date" : "Search a place, date, camera or name"} className={cn(controlClass, "pl-9 pr-10 [&::-webkit-search-cancel-button]:hidden")} />
           {text && <button type="button" onClick={() => setText("")} aria-label="Clear search" className="absolute right-0 top-0 flex size-11 items-center justify-center text-muted-foreground hover:text-foreground"><X className="size-4" aria-hidden /></button>}
         </div>
         <div role="group" aria-label="Type" className="flex overflow-hidden rounded-md border border-[var(--control-border)]">
@@ -101,7 +102,7 @@ export default function PhotosPage() {
           <UploadButton target={TARGET} />
         </div>
       </div>
-      {q && total > 0 && <p role="status" className="text-sm text-muted-foreground">{countLabel(total, "result")} for "{q}"</p>}
+      {q && total > 0 && <p role="status" className="text-sm text-muted-foreground">{countLabel(total, "result")} for "{q}"{byPicture && ", closest matches by what the photos show"}</p>}
 
       {!filtered && !album && total > 0 && <Memories />}
 
@@ -110,7 +111,7 @@ export default function PhotosPage() {
         pickFor={album ?? undefined} onPicked={() => navigate(`/dashboard/albums/${album!.id}`)}
         empty={filtered ? (
           <Empty title="Nothing found" action={<button type="button" className={btnSecondary} onClick={() => { setText(""); setParams(album ? { addTo: album.id } : {}, { replace: true }); }}>Clear search and filters</button>}>
-            {q ? `No photo matches "${q}". Try a city, a month, a year or a camera.` : "No photos of this type yet."}
+            {q ? `No photo matches "${q}". Try a city, a month, a year or a camera${smart ? ", or describe the photo in English" : ""}.` : "No photos of this type yet."}
           </Empty>
         ) : (
           <Empty title="Your photos go here" action={<UploadButton target={TARGET} label="Upload photos" />}>

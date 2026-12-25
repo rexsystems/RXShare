@@ -1,9 +1,9 @@
-import { Archive, ArchiveRestore, Download, EllipsisVertical, FolderPlus, Heart, HeartOff, ImageMinus, ImageUp, RotateCcw, Share2, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, Download, EllipsisVertical, FolderPlus, Heart, HeartOff, ImageMinus, ImageUp, RotateCcw, ScanFace, Share2, Trash2, UserX, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { countLabel, type LibraryView } from "~/lib/photos";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "~/components/ui/dropdown-menu";
 
-export type SelectionAction = "share" | "album" | "favorite" | "unfavorite" | "archive" | "unarchive" | "download" | "trash" | "restore" | "delete" | "remove_from_album" | "cover";
+export type SelectionAction = "share" | "album" | "favorite" | "unfavorite" | "archive" | "unarchive" | "download" | "trash" | "restore" | "delete" | "remove_from_album" | "cover" | "not_them" | "face";
 
 interface SelectionBarProps {
   count: number;
@@ -51,6 +51,8 @@ export function SelectionBar({ count, view, busy, allFavorite, pickFor, onAction
                   : <DropdownMenuItem onClick={() => onAction("archive")}><Archive aria-hidden /> Archive</DropdownMenuItem>}
                 {view === "album" && count === 1 && <DropdownMenuItem onClick={() => onAction("cover")}><ImageUp aria-hidden /> Use as album cover</DropdownMenuItem>}
                 {view === "album" && <DropdownMenuItem onClick={() => onAction("remove_from_album")}><ImageMinus aria-hidden /> Remove from album</DropdownMenuItem>}
+                {view === "person" && count === 1 && <DropdownMenuItem onClick={() => onAction("face")}><ScanFace aria-hidden /> Use this face for them</DropdownMenuItem>}
+                {view === "person" && <DropdownMenuItem onClick={() => onAction("not_them")}><UserX aria-hidden /> This is not them</DropdownMenuItem>}
               </DropdownMenuContent>
             </DropdownMenu>
           </>

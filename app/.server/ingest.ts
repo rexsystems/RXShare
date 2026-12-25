@@ -1,5 +1,6 @@
 import { rm } from "fs/promises";
 import { nanoid } from "nanoid";
+import { wakeIndexer } from "~/.server/ai/indexer";
 import { logAudit } from "~/.server/audit";
 import { getBaseUrl } from "~/.server/base-url";
 import { execute, queryOne } from "~/.server/db";
@@ -92,6 +93,7 @@ export async function ingest(o: IngestOptions): Promise<IngestResult> {
       localFile: storage.localPath?.(filePath) ?? o.path, fallbackDate: parseWallClock(o.modified),
     });
 
+    wakeIndexer();
     await logAudit("upload", { userId: o.userId, targetType: "upload", targetId: id, details: name, ip: o.ip });
     void dispatchWebhook("upload", { id, fileName, originalName: name, size: o.size, mimeType: mime }).catch(() => {});
     return { upload: await queryOne<any>("SELECT * FROM uploads WHERE id = ?", [id]), duplicate: false };

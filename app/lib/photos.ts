@@ -45,6 +45,23 @@ export interface AssetDetails {
   isPublic: boolean;
   fileName: string;
   albums: { id: string; name: string }[];
+  /** faces found in the photo, only for its owner */
+  people?: { id: string; name: string | null; faceId: string }[];
+}
+
+export interface Person { id: string; name: string | null; count: number; faceId: string; hidden: boolean }
+
+export interface SmartSearchStatus {
+  /** this system can run the models */
+  supported: boolean;
+  /** the models are here, or there is an address to get them from */
+  available: boolean;
+  /** switched on for the server by an admin */
+  on: boolean;
+  /** switched on by this user for their own photos */
+  findPeople: boolean;
+  models: { phase: "missing" | "downloading" | "ready" | "failed"; done: number; total: number; error?: string };
+  remaining: { vectors: number; faces: number };
 }
 
 /** One month of the timeline. ratios (sum of width/height) and days let the page reserve the right space before loading it. */
@@ -76,7 +93,7 @@ export interface ShareSummary {
   createdAt: string;
 }
 
-export type LibraryView = "timeline" | "favorites" | "archive" | "trash" | "album" | "search";
+export type LibraryView = "timeline" | "favorites" | "archive" | "trash" | "album" | "search" | "person";
 export type MediaVariant = "thumb" | "display" | "original";
 
 export function mediaUrl(id: string, variant: MediaVariant, opts: { share?: string | null; download?: boolean } = {}): string {
@@ -86,6 +103,8 @@ export function mediaUrl(id: string, variant: MediaVariant, opts: { share?: stri
   const s = q.toString();
   return `/api/media/${id}/${variant}${s ? `?${s}` : ""}`;
 }
+
+export const faceUrl = (id: string) => `/api/people/face/${id}`;
 
 // Capture times have no zone, so they are read and printed as UTC to come out exactly as stored.
 const wall = (t: string) => new Date(`${t.slice(0, 19)}Z`);
