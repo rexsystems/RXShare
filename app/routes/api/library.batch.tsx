@@ -1,6 +1,8 @@
 import { cleanText, fail, idList, readJson, requireUser } from "~/.server/api";
 import { getClientIp, logAudit } from "~/.server/audit";
 import { execute, query, queryOne, transaction } from "~/.server/db";
+import type { Statement } from "~/.server/db/adapter";
+import { inList } from "~/.server/db/dialect";
 import { rateLimit } from "~/.server/rate-limit";
 import { deleteForever } from "~/.server/trash";
 import { dispatchWebhook } from "~/.server/webhooks";
@@ -29,27 +31,21 @@ export async function action({ request }: { request: Request }) {
   }
 
   if (body.action === "add_to_album" || body.action === "remove_from_album") {
-    const album = queryOne<any>("SELECT id FROM albums WHERE id = ? AND user_id = ?", [body.albumId, user.id]);
+    const album = await queryOne<any>("SELECT id FROM albums WHERE id = ? AND user_id = ?", [body.albumId, user.id]);
     if (!album) return fail("Album not found", 404);
-    const count = transaction(() => {
-      let n = 0;
-      for (const id of ids) {
-        n += body.action === "add_to_album"
-          ? execute("INSERT OR IGNORE INTO album_uploads (album_id, upload_id, added_at) SELECT ?, id, ? FROM uploads WHERE id = ? AND user_id = ? AND media_kind IS NOT NULL", [album.id, now, id, user.id]).changes
-          : execute("DELETE FROM album_uploads WHERE album_id = ? AND upload_id = ?", [album.id, id]).changes;
-      }
-      execute("UPDATE albums SET updated_at = ? WHERE id = ?", [now, album.id]);
-      return n;
-    });
+    const change: Statement = body.action === "add_to_album"
+      ? [`INSERT OR IGNORE INTO album_uploads (album_id, upload_id, added_at) SELECT ?, id, ? FROM uploads WHERE user_id = ? AND media_kind IS NOT NULL AND id IN ${inList(ids)}`, [album.id, now, user.id, ...ids]]
+      : [`DELETE FROM album_uploads WHERE album_id = ? AND upload_id IN ${inList(ids)}`, [album.id, ...ids]];
+    const [{ changes: count }] = await transaction([change, ["UPDATE albums SET updated_at = ? WHERE id = ?", [now, album.id]]]);
     return Response.json({ ok: true, count });
   }
 
   if (body.action === "trash") {
-    const rows = query<any>(`SELECT id, file_name, original_name FROM uploads WHERE user_id = ? AND deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))`, [user.id, JSON.stringify(ids)]);
-    transaction(() => { for (const r of rows) execute("UPDATE uploads SET deleted_at = ? WHERE id = ?", [now, r.id]); });
+    const rows = await query<any>(`SELECT id, file_name, original_name FROM uploads WHERE user_id = ? AND deleted_at IS NULL AND id IN ${inList(ids)}`, [user.id, ...ids]);
+    await execute(`UPDATE uploads SET deleted_at = ? WHERE user_id = ? AND deleted_at IS NULL AND id IN ${inList(ids)}`, [now, user.id, ...ids]);
     for (const r of rows) {
-      logAudit("delete", { userId: user.id, targetType: "upload", targetId: r.id, details: r.original_name, ip: getClientIp(request) });
-      dispatchWebhook("delete", { id: r.id, fileName: r.file_name, originalName: r.original_name });
+      await logAudit("delete", { userId: user.id, targetType: "upload", targetId: r.id, details: r.original_name, ip: getClientIp(request) });
+      await dispatchWebhook("delete", { id: r.id, fileName: r.file_name, originalName: r.original_name });
     }
     return Response.json({ ok: true, count: rows.length });
   }
@@ -59,12 +55,12 @@ export async function action({ request }: { request: Request }) {
     const value = cleanText(body.takenAt, 19);
     if (!value || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(value) || Number.isNaN(Date.parse(`${value}Z`))) return fail("Invalid date");
     const full = value.length === 16 ? `${value}:00` : value;
-    const count = transaction(() => ids.reduce((n, id) => n + execute("UPDATE uploads SET taken_at = ?, taken_at_manual = 1, updated_at = ? WHERE id = ? AND user_id = ?", [full, now, id, user.id]).changes, 0));
+    const { changes: count } = await execute(`UPDATE uploads SET taken_at = ?, taken_at_manual = 1, updated_at = ? WHERE user_id = ? AND id IN ${inList(ids)}`, [full, now, user.id, ...ids]);
     return Response.json({ ok: true, count });
   }
 
   const set = Object.hasOwn(UPDATES, body.action) ? UPDATES[body.action] : null;
   if (!set) return fail("Unknown action");
-  const count = transaction(() => ids.reduce((n, id) => n + execute(`UPDATE uploads SET ${set}, updated_at = ? WHERE id = ? AND user_id = ?`, [now, id, user.id]).changes, 0));
+  const { changes: count } = await execute(`UPDATE uploads SET ${set}, updated_at = ? WHERE user_id = ? AND id IN ${inList(ids)}`, [now, user.id, ...ids]);
   return Response.json({ ok: true, count });
 }

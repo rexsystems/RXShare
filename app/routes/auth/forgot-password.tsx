@@ -11,8 +11,8 @@ export async function loader({ request }: { request: Request }) {
   if (session) throw new Response(null, { status: 302, headers: { Location: "/dashboard" } });
   if (isFirstRun()) throw new Response(null, { status: 302, headers: { Location: "/setup" } });
   const { isEmailConfigured } = await import("~/.server/email");
-  const settings = queryOne<any>("SELECT site_name, logo_url FROM system_settings LIMIT 1");
-  return { settings, emailConfigured: isEmailConfigured() };
+  const settings = await queryOne<any>("SELECT site_name, logo_url FROM system_settings LIMIT 1");
+  return { settings, emailConfigured: await isEmailConfigured() };
 }
 
 export const meta = ({ loaderData: data }: { loaderData?: { settings?: { site_name?: string | null } | null } }) => [

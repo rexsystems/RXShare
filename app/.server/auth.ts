@@ -57,57 +57,62 @@ export async function createUser(email: string, password: string, username: stri
   const validation = validateUsername(sanitized);
   if (!validation.valid) throw new Error(validation.error || "Invalid username");
 
-  const existing = queryOne<{ id: string }>("SELECT id FROM users WHERE email = ?", [email.toLowerCase().trim()]);
+  const existing = await queryOne<{ id: string }>("SELECT id FROM users WHERE email = ?", [email.toLowerCase().trim()]);
   if (existing) throw new Error("User already exists");
-  const existingUsername = queryOne<{ id: string }>("SELECT id FROM users WHERE username = ?", [sanitized]);
+  const existingUsername = await queryOne<{ id: string }>("SELECT id FROM users WHERE username = ?", [sanitized]);
   if (existingUsername) throw new Error("Username is already taken");
 
   const userId = nanoid();
   const passwordHash = await hashPassword(password);
   const now = new Date().toISOString();
 
-  execute("INSERT INTO users (id, email, username, password_hash, created_at) VALUES (?, ?, ?, ?, ?)",
-    [userId, email.toLowerCase().trim(), sanitized, passwordHash, now]);
+  try {
+    await execute("INSERT INTO users (id, email, username, password_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+      [userId, email.toLowerCase().trim(), sanitized, passwordHash, now]);
+  } catch (err: any) {
+    // Somebody took the name or address while the password was being hashed
+    if (/unique|duplicate/i.test(`${err?.code} ${err?.message}`)) throw new Error("That email or username is already taken");
+    throw err;
+  }
   
-  // Get default invite quota from system settings
-  const sys = queryOne<any>("SELECT default_invite_quota FROM system_settings LIMIT 1");
-  const defaultInviteQuota = sys?.default_invite_quota || 0;
+  // What the admin set for new accounts under Admin > General
+  const sys = await queryOne<any>("SELECT default_invite_quota, default_quota, max_upload_size FROM system_settings LIMIT 1");
   
-  execute("INSERT INTO user_settings (id, user_id, invite_quota, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-    [nanoid(), userId, defaultInviteQuota, now, now]);
+  await execute("INSERT INTO user_settings (id, user_id, invite_quota, disk_quota, max_upload_size, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    [nanoid(), userId, sys?.default_invite_quota ?? 0, sys?.default_quota ?? 1073741824, sys?.max_upload_size ?? 104857600, now, now]);
 
   return { id: userId, email: email.toLowerCase().trim(), username: sanitized, created_at: now, last_sign_in_at: null };
 }
 
 export async function authenticateUser(email: string, password: string): Promise<User | null> {
-  const user = queryOne<{ id: string; email: string; username: string | null; password_hash: string; created_at: string; last_sign_in_at: string | null }>(
+  const user = await queryOne<{ id: string; email: string; username: string | null; password_hash: string; created_at: string; last_sign_in_at: string | null }>(
     "SELECT id, email, username, password_hash, created_at, last_sign_in_at FROM users WHERE email = ?", [email.toLowerCase().trim()]);
   if (!user) {
     await bcrypt.compare(password, DUMMY_HASH);
     return null;
   }
 
-  const settings = queryOne<{ is_active: number }>("SELECT is_active FROM user_settings WHERE user_id = ?", [user.id]);
+  const settings = await queryOne<{ is_active: number }>("SELECT is_active FROM user_settings WHERE user_id = ?", [user.id]);
   if (settings && settings.is_active === 0) throw new Error("Account is deactivated");
 
-  const sys = queryOne<{ allow_login: number }>("SELECT allow_login FROM system_settings LIMIT 1");
+  const sys = await queryOne<{ allow_login: number }>("SELECT allow_login FROM system_settings LIMIT 1");
   if (sys && sys.allow_login === 0) throw new Error("Login is currently disabled");
 
   const valid = await verifyPassword(password, user.password_hash);
   if (!valid) return null;
 
-  execute("UPDATE users SET last_sign_in_at = ? WHERE id = ?", [new Date().toISOString(), user.id]);
+  await execute("UPDATE users SET last_sign_in_at = ? WHERE id = ?", [new Date().toISOString(), user.id]);
   return { id: user.id, email: user.email, username: user.username, created_at: user.created_at, last_sign_in_at: new Date().toISOString() };
 }
 
-export function getUserById(userId: string): User | null {
-  const user = queryOne<{ id: string; email: string; username: string | null; created_at: string; last_sign_in_at: string | null }>(
+export async function getUserById(userId: string): Promise<User | null> {
+  const user = await queryOne<{ id: string; email: string; username: string | null; created_at: string; last_sign_in_at: string | null }>(
     "SELECT id, email, username, created_at, last_sign_in_at FROM users WHERE id = ?", [userId]);
   return user || null;
 }
 
-export function isAdmin(userId: string): boolean {
-  const settings = queryOne<{ is_admin: number }>("SELECT is_admin FROM user_settings WHERE user_id = ?", [userId]);
+export async function isAdmin(userId: string): Promise<boolean> {
+  const settings = await queryOne<{ is_admin: number }>("SELECT is_admin FROM user_settings WHERE user_id = ?", [userId]);
   return settings?.is_admin === 1;
 }
 
@@ -115,20 +120,17 @@ export function hashApiToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
-export function verifyApiToken(token: string): { user_id: string } | null {
+/** What a token may do: "upload" adds files over the API, "backup" uses the WebDAV address */
+export type TokenScope = "upload" | "backup";
+
+export async function verifyApiToken(token: string, scope: TokenScope): Promise<{ id: string; user_id: string; last_used_at: string | null } | null> {
+  const find = async (value: string) => (await queryOne<{ id: string; user_id: string; last_used_at: string | null }>(
+    "SELECT id, user_id, last_used_at FROM api_tokens WHERE token = ? AND scope = ?", [value, scope])) ?? null;
   const hash = hashApiToken(token);
-  const row = queryOne<{ user_id: string; token: string }>(
-    "SELECT user_id, token FROM api_tokens WHERE token = ?", [hash]
-  );
-  if (!row) {
-    // Fallback: check unhashed tokens (migration support for existing tokens)
-    const plain = queryOne<{ user_id: string; token: string }>(
-      "SELECT user_id, token FROM api_tokens WHERE token = ?", [token]
-    );
-    if (!plain) return null;
-    // Migrate: hash the plaintext token in-place
-    try { execute("UPDATE api_tokens SET token = ? WHERE token = ?", [hash, token]); } catch {}
-    return { user_id: plain.user_id };
-  }
-  return { user_id: row.user_id };
+  const row = await find(hash);
+  // Tokens from old versions were stored as they are. A hash must not pass for one of those.
+  if (row || /^[0-9a-f]{64}$/.test(token)) return row;
+  const plain = await find(token);
+  if (plain) await execute("UPDATE api_tokens SET token = ? WHERE id = ?", [hash, plain.id]);
+  return plain;
 }

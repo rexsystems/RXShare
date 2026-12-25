@@ -15,10 +15,10 @@ import { countLabel, dateRange, mediaUrl, type Asset } from "~/lib/photos";
 import { cn } from "~/lib/utils";
 
 export async function loader({ params, request }: { params: { code: string }; request: Request }) {
-  const link = resolveShare(params.code, request);
+  const link = await resolveShare(params.code, request);
   if (link.state === "missing") throw new Response("Not Found", { status: 404 });
   if (link.state === "expired") throw new Response("This link has expired", { status: 410, statusText: "This link has expired. Ask the person who sent it for a new one." });
-  const sys = queryOne<any>("SELECT show_powered_by FROM system_settings LIMIT 1");
+  const sys = await queryOne<any>("SELECT show_powered_by FROM system_settings LIMIT 1");
   const powered = sys?.show_powered_by !== 0;
   if (link.state === "locked") return respond({ locked: true as const, code: params.code, powered });
 
@@ -27,14 +27,14 @@ export async function loader({ params, request }: { params: { code: string }; re
   const seen = `seen_${share.id}`;
   const session = await getSession(request);
   const count = !(request.headers.get("Cookie") || "").includes(seen) && session?.user.id !== share.user_id;
-  if (count) execute("UPDATE share_links SET views = views + 1 WHERE id = ?", [share.id]);
+  if (count) await execute("UPDATE share_links SET views = views + 1 WHERE id = ?", [share.id]);
 
-  const assets = sharedAssets(share);
-  const info = shareInfo(share, assets);
+  const assets = await sharedAssets(share);
+  const info = await shareInfo(share, assets);
   const gallery = {
     locked: false as const, code: params.code, powered, assets, ...info, canDownload: !!share.allow_download,
     from: assets.at(-1)?.takenAt ?? null, to: assets[0]?.takenAt ?? null,
-    social: info.cover && !share.password_hash ? `${getBaseUrl(request)}/api/media/${info.cover.id}/social?share=${share.code}` : null,
+    social: info.cover && !share.password_hash ? `${await getBaseUrl(request)}/api/media/${info.cover.id}/social?share=${share.code}` : null,
   };
   return respond(gallery, { headers: count ? { "Set-Cookie": `${seen}=1; Path=/share/${params.code}; Max-Age=3600; HttpOnly; SameSite=Lax` } : undefined });
 }

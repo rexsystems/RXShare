@@ -22,7 +22,7 @@ WORKDIR /app
 # ffmpeg makes video thumbnails and reads their length, date and place
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ffmpeg && rm -rf /var/lib/apt/lists/*
 
-COPY package.json package-lock.json .npmrc ./
+COPY package.json package-lock.json .npmrc server.js ./
 COPY --from=builder /app/node_modules ./node_modules
 
 COPY --from=builder /app/build ./build
@@ -40,4 +40,4 @@ VOLUME ["/app/data"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/system-settings/public').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"
 
-CMD ["npm", "start"]
+CMD ["node", "server.js"]

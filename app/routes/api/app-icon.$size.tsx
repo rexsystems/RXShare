@@ -23,7 +23,7 @@ async function siteLogo(url: string): Promise<Buffer | null> {
 /** Home-screen icon: the site's own logo on the app background. A plain picture symbol stands in when there is no logo to load. */
 export async function loader({ params }: { params: { size: string } }) {
   const size = [180, 192, 512].includes(Number(params.size)) ? Number(params.size) : 192;
-  const sys = queryOne<any>("SELECT logo_url, primary_color FROM system_settings LIMIT 1");
+  const sys = await queryOne<any>("SELECT logo_url, primary_color FROM system_settings LIMIT 1");
   const logoUrl = sys?.logo_url?.trim() || DEFAULT_LOGO;
   const key = `${size}:${logoUrl}:${sys?.primary_color}`;
 

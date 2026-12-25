@@ -15,7 +15,7 @@ export async function loader({ request }: { request: Request }) {
   if (limited) return limited;
 
   // Check if already enabled
-  const user = queryOne<any>("SELECT totp_enabled FROM users WHERE id = ?", [session.user.id]);
+  const user = await queryOne<any>("SELECT totp_enabled FROM users WHERE id = ?", [session.user.id]);
   if (user?.totp_enabled) {
     return Response.json({ error: "2FA already enabled" }, { status: 400 });
   }

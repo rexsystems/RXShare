@@ -16,13 +16,13 @@ export async function loader({ params, request }: { params: { id: string; varian
   let originals = true;
 
   if (shareCode) {
-    const link = resolveShare(shareCode, request);
+    const link = await resolveShare(shareCode, request);
     if (link.state !== "open") return new Response("Not Found", { status: 404 });
-    upload = sharedUpload(link.share, params.id);
+    upload = await sharedUpload(link.share, params.id);
     originals = !!link.share.allow_download;
     cache = "private"; // the link can be revoked, so shared caches must not keep a copy
   } else {
-    upload = queryOne<any>("SELECT * FROM uploads WHERE id = ?", [params.id]);
+    upload = await queryOne<any>("SELECT * FROM uploads WHERE id = ?", [params.id]);
     const access = await checkAccess(upload, request);
     if (!access.ok) return new Response("Not Found", { status: 404 });
     cache = access.publicCache ? "public" : access.isOwner ? "private" : "none";

@@ -8,24 +8,35 @@ export interface CaptchaConfig {
   secret_key: string | null;
   enabled_on_login: boolean;
   enabled_on_signup: boolean;
-  enabled_on_upload: boolean;
 }
 
-export function getCaptchaConfig(): CaptchaConfig {
+export async function getCaptchaConfig(): Promise<CaptchaConfig> {
   try {
-    const sys = queryOne<any>("SELECT captcha_provider, captcha_site_key, captcha_secret_key, captcha_on_login, captcha_on_signup, captcha_on_upload FROM system_settings LIMIT 1");
-    if (!sys) return { provider: "none", site_key: null, secret_key: null, enabled_on_login: false, enabled_on_signup: false, enabled_on_upload: false };
+    const sys = await queryOne<any>("SELECT captcha_provider, captcha_site_key, captcha_secret_key, captcha_on_login, captcha_on_signup FROM system_settings LIMIT 1");
+    if (!sys) return { provider: "none", site_key: null, secret_key: null, enabled_on_login: false, enabled_on_signup: false };
     return {
       provider: (sys.captcha_provider as CaptchaProvider) || "none",
       site_key: sys.captcha_site_key || null,
       secret_key: sys.captcha_secret_key || null,
       enabled_on_login: !!sys.captcha_on_login,
       enabled_on_signup: !!sys.captcha_on_signup,
-      enabled_on_upload: !!sys.captcha_on_upload,
     };
   } catch {
-    return { provider: "none", site_key: null, secret_key: null, enabled_on_login: false, enabled_on_signup: false, enabled_on_upload: false };
+    return { provider: "none", site_key: null, secret_key: null, enabled_on_login: false, enabled_on_signup: false };
   }
+}
+
+const SOURCES: Record<string, string> = {
+  recaptcha: " https://www.google.com https://www.gstatic.com",
+  turnstile: " https://challenges.cloudflare.com",
+  hcaptcha: " https://hcaptcha.com https://*.hcaptcha.com",
+};
+let sources = { value: "", until: 0 };
+
+/** Where the CAPTCHA the admin chose loads from, for the Content-Security-Policy. Without this the browser blocks it. */
+export async function captchaSources(): Promise<string> {
+  if (Date.now() > sources.until) sources = { value: SOURCES[(await getCaptchaConfig()).provider] ?? "", until: Date.now() + 15_000 };
+  return sources.value;
 }
 
 const VERIFY_URLS: Record<string, string> = {
@@ -40,12 +51,12 @@ const VERIFY_URLS: Record<string, string> = {
  */
 export async function verifyCaptcha(
   request: Request,
-  context: "login" | "signup" | "upload"
+  context: "login" | "signup"
 ): Promise<Response | null> {
-  const config = getCaptchaConfig();
+  const config = await getCaptchaConfig();
   if (config.provider === "none" || !config.secret_key) return null;
 
-  const enabledMap = { login: config.enabled_on_login, signup: config.enabled_on_signup, upload: config.enabled_on_upload };
+  const enabledMap = { login: config.enabled_on_login, signup: config.enabled_on_signup };
   if (!enabledMap[context]) return null;
 
   // Skip for Bearer token auth (API clients like ShareX)
@@ -61,12 +72,6 @@ export async function verifyCaptcha(
       const cloned = request.clone();
       const body = await cloned.json();
       captchaToken = body.captchaToken || body["cf-turnstile-response"] || body["g-recaptcha-response"] || body["h-captcha-response"] || null;
-    } catch {}
-  } else if (contentType.includes("multipart/form-data")) {
-    try {
-      const cloned = request.clone();
-      const formData = await cloned.formData();
-      captchaToken = (formData.get("captchaToken") as string) || (formData.get("cf-turnstile-response") as string) || (formData.get("g-recaptcha-response") as string) || (formData.get("h-captcha-response") as string) || null;
     } catch {}
   }
 

@@ -28,8 +28,8 @@ function isInternalUrl(urlStr: string): boolean {
   }
 }
 
-export function dispatchWebhook(event: WebhookEvent, payload: Record<string, any>) {
-  const hooks = query<any>("SELECT * FROM webhooks WHERE is_active = 1");
+export async function dispatchWebhook(event: WebhookEvent, payload: Record<string, any>) {
+  const hooks = await query<any>("SELECT * FROM webhooks WHERE is_active = 1");
   for (const hook of hooks) {
     const events = (hook.events || "").split(",").map((e: string) => e.trim());
     if (!events.includes(event) && !events.includes("*")) continue;

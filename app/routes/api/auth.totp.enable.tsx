@@ -40,9 +40,9 @@ export async function action({ request }: { request: Request }) {
   }
 
   // Enable 2FA with server-stored secret and backup codes
-  enableTotp(session.user.id, setup.secret, setup.backupCodes);
+  await enableTotp(session.user.id, setup.secret, setup.backupCodes);
   clearTotpSetupSecret(setupId);
-  logAudit("2fa.enable", { userId: session.user.id, ip: getClientIp(request) });
+  await logAudit("2fa.enable", { userId: session.user.id, ip: getClientIp(request) });
 
   return Response.json({ ok: true });
 }

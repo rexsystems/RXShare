@@ -4,7 +4,7 @@ import { query } from "~/.server/db";
 
 export async function loader({ request }: { request: Request }) {
   const session = await getSession(request);
-  if (!session || !isAdmin(session.user.id)) return Response.json({ error: "Forbidden" }, { status: 403 });
+  if (!session || !await isAdmin(session.user.id)) return Response.json({ error: "Forbidden" }, { status: 403 });
 
   const url = new URL(request.url);
   const range = url.searchParams.get("range") || "month"; // day, week, month, lifetime
@@ -13,30 +13,32 @@ export async function loader({ request }: { request: Request }) {
   let dateFilter = "";
   let days = 30;
   switch (range) {
-    case "day": days = 1; dateFilter = "AND created_at >= date('now', '-1 day')"; break;
-    case "week": days = 7; dateFilter = "AND created_at >= date('now', '-7 days')"; break;
-    case "month": days = 30; dateFilter = "AND created_at >= date('now', '-30 days')"; break;
-    case "lifetime": days = 0; dateFilter = ""; break;
+    case "day": days = 1; break;
+    case "week": days = 7; break;
+    case "month": days = 30; break;
+    case "lifetime": days = 0; break;
   }
+  // A date we computed ourselves, so it is safe to put into the query
+  if (days) dateFilter = `AND created_at >= '${new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10)}'`;
 
-  const uploadsPerDay = query<any>(
-    `SELECT DATE(created_at) as date, COUNT(*) as count, SUM(file_size) as size FROM uploads WHERE 1=1 ${dateFilter} GROUP BY DATE(created_at) ORDER BY date`
+  const uploadsPerDay = await query<any>(
+    `SELECT SUBSTR(created_at, 1, 10) as date, COUNT(*) as count, SUM(file_size) as size FROM uploads WHERE 1=1 ${dateFilter} GROUP BY SUBSTR(created_at, 1, 10) ORDER BY date`
   );
 
-  const topUploaders = query<any>(
-    `SELECT u.username, COUNT(up.id) as count, SUM(up.file_size) as size FROM uploads up JOIN users u ON up.user_id = u.id WHERE 1=1 ${dateFilter.replace('created_at', 'up.created_at')} GROUP BY up.user_id ORDER BY count DESC LIMIT 5`
+  const topUploaders = await query<any>(
+    `SELECT u.username, COUNT(up.id) as count, SUM(up.file_size) as size FROM uploads up JOIN users u ON up.user_id = u.id WHERE 1=1 ${dateFilter.replace('created_at', 'up.created_at')} GROUP BY up.user_id, u.username ORDER BY count DESC LIMIT 5`
   );
 
-  const typeDistribution = query<any>(
+  const typeDistribution = await query<any>(
     `SELECT mime_type, COUNT(*) as count FROM uploads WHERE 1=1 ${dateFilter} GROUP BY mime_type`
   );
 
-  const totals = query<any>(
+  const totals = await query<any>(
     `SELECT COALESCE(SUM(views), 0) as total_views, COALESCE(SUM(downloads), 0) as total_downloads FROM uploads WHERE 1=1 ${dateFilter}`
   );
 
   // Total counts (always lifetime for the stat cards)
-  const lifetimeTotals = query<any>(
+  const lifetimeTotals = await query<any>(
     "SELECT COALESCE(SUM(views), 0) as total_views, COALESCE(SUM(downloads), 0) as total_downloads, COUNT(*) as total_uploads FROM uploads"
   );
 

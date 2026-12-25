@@ -31,11 +31,11 @@ export async function action({ request }: { request: Request }) {
     if (!user) return Response.json({ error: "Invalid credentials" }, { status: 401 });
 
     // Check if 2FA is enabled
-    if (isTotpEnabled(user.id)) {
+    if (await isTotpEnabled(user.id)) {
       // Create temporary session for 2FA verification (expires in 5 minutes)
       const sessionId = nanoid();
       const expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
-      execute(
+      await execute(
         "INSERT INTO totp_sessions (id, user_id, expires_at) VALUES (?, ?, ?)",
         [sessionId, user.id, expiresAt]
       );
@@ -51,8 +51,8 @@ export async function action({ request }: { request: Request }) {
     const headers = await createSessionHeaders(token);
     
     // Update last sign in
-    execute("UPDATE users SET last_sign_in_at = ? WHERE id = ?", [new Date().toISOString(), user.id]);
-    logAudit("login", { userId: user.id, ip: getClientIp(request) });
+    await execute("UPDATE users SET last_sign_in_at = ? WHERE id = ?", [new Date().toISOString(), user.id]);
+    await logAudit("login", { userId: user.id, ip: getClientIp(request) });
 
     return Response.json({ user }, { headers });
   } catch (err: any) {

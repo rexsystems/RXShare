@@ -19,13 +19,13 @@ import { cn } from "~/lib/utils";
 
 export async function loader({ request, params }: { request: Request; params: { id: string } }) {
   const { user } = await requirePage(request);
-  const album = queryOne<any>("SELECT id, name, description FROM albums WHERE id = ? AND user_id = ?", [params.id, user.id]);
+  const album = await queryOne<any>("SELECT id, name, description FROM albums WHERE id = ? AND user_id = ?", [params.id, user.id]);
   if (!album) throw new Response("Not Found", { status: 404 });
   const query = new URLSearchParams({ view: "album", album: album.id });
-  const range = queryOne<any>(
+  const range = await queryOne<any>(
     "SELECT MIN(u.taken_at) AS first, MAX(u.taken_at) AS last FROM album_uploads au JOIN uploads u ON u.id = au.upload_id WHERE au.album_id = ? AND u.deleted_at IS NULL", [album.id]
   );
-  return { album, query: query.toString(), buckets: getBuckets(user.id, query), from: range?.first ?? null, to: range?.last ?? null };
+  return { album, query: query.toString(), buckets: await getBuckets(user.id, query), from: range?.first ?? null, to: range?.last ?? null };
 }
 
 export const meta = ({ loaderData }: any) => [{ title: loaderData?.album?.name ?? "Album" }];

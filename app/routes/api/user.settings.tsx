@@ -6,7 +6,7 @@ import { validateCsrf } from "~/.server/csrf";
 export async function loader({ request }: { request: Request }) {
   const session = await getSession(request);
   if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
-  const settings = queryOne<any>("SELECT * FROM user_settings WHERE user_id = ?", [session.user.id]);
+  const settings = await queryOne<any>("SELECT * FROM user_settings WHERE user_id = ?", [session.user.id]);
   return Response.json(settings);
 }
 
@@ -41,7 +41,7 @@ export async function action({ request }: { request: Request }) {
         if (reserved.includes(cleaned)) return Response.json({ error: "That custom path is reserved" }, { status: 400 });
         // Enforce uniqueness across users
         if (cleaned) {
-          const existing = queryOne<any>("SELECT user_id FROM user_settings WHERE custom_path = ? AND user_id != ?", [cleaned, session.user.id]);
+          const existing = await queryOne<any>("SELECT user_id FROM user_settings WHERE custom_path = ? AND user_id != ?", [cleaned, session.user.id]);
           if (existing) return Response.json({ error: "That custom path is already taken" }, { status: 400 });
         }
         val = cleaned || null;
@@ -70,6 +70,6 @@ export async function action({ request }: { request: Request }) {
   vals.push(new Date().toISOString());
   vals.push(session.user.id);
 
-  execute(`UPDATE user_settings SET ${sets.join(", ")} WHERE user_id = ?`, vals);
+  await execute(`UPDATE user_settings SET ${sets.join(", ")} WHERE user_id = ?`, vals);
   return Response.json({ ok: true });
 }

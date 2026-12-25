@@ -27,7 +27,7 @@ export async function action({ request }: { request: Request }) {
   }
 
   // Get temporary session
-  const tempSession = queryOne<any>(
+  const tempSession = await queryOne<any>(
     "SELECT user_id, expires_at FROM totp_sessions WHERE id = ?",
     [sessionId]
   );
@@ -38,7 +38,7 @@ export async function action({ request }: { request: Request }) {
 
   // Check expiration (5 minutes)
   if (new Date(tempSession.expires_at) < new Date()) {
-    execute("DELETE FROM totp_sessions WHERE id = ?", [sessionId]);
+    await execute("DELETE FROM totp_sessions WHERE id = ?", [sessionId]);
     return Response.json({ error: "Session expired" }, { status: 400 });
   }
 
@@ -47,10 +47,10 @@ export async function action({ request }: { request: Request }) {
 
   if (useBackupCode) {
     // Verify backup code
-    verified = verifyBackupCode(userId, userToken);
+    verified = await verifyBackupCode(userId, userToken);
   } else {
     // Verify TOTP token
-    const secret = getTotpSecret(userId);
+    const secret = await getTotpSecret(userId);
     if (!secret) {
       return Response.json({ error: "2FA not configured" }, { status: 400 });
     }
@@ -61,22 +61,24 @@ export async function action({ request }: { request: Request }) {
     return Response.json({ error: "Invalid verification code" }, { status: 400 });
   }
 
-  // Delete temporary session
-  execute("DELETE FROM totp_sessions WHERE id = ?", [sessionId]);
+  // The login session works once, also when the same code is sent twice at the same time
+  if ((await execute("DELETE FROM totp_sessions WHERE id = ?", [sessionId])).changes === 0) {
+    return Response.json({ error: "Invalid or expired session" }, { status: 400 });
+  }
 
   // Get user data
-  const user = queryOne<any>("SELECT id, email, username FROM users WHERE id = ?", [userId]);
+  const user = await queryOne<any>("SELECT id, email, username FROM users WHERE id = ?", [userId]);
   if (!user) {
     return Response.json({ error: "User not found" }, { status: 404 });
   }
 
   // Update last sign in
-  execute("UPDATE users SET last_sign_in_at = ? WHERE id = ?", [new Date().toISOString(), userId]);
+  await execute("UPDATE users SET last_sign_in_at = ? WHERE id = ?", [new Date().toISOString(), userId]);
 
   // Create real session
   const sessionToken = generateToken(userId);
   const headers = await createSessionHeaders(sessionToken);
-  logAudit("login", { userId, ip: getClientIp(request) });
+  await logAudit("login", { userId, ip: getClientIp(request) });
 
   return new Response(JSON.stringify({ ok: true }), {
     headers: {

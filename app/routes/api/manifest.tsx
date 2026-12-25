@@ -1,9 +1,9 @@
 import { queryOne } from "~/.server/db";
 
 /** Lets phones and desktops install the site as an app, and adds it to Android's share sheet. */
-export function loader() {
+export async function loader() {
   let name = "RXShare";
-  try { name = queryOne<any>("SELECT site_name FROM system_settings LIMIT 1")?.site_name || name; } catch {}
+  try { name = (await queryOne<any>("SELECT site_name FROM system_settings LIMIT 1"))?.site_name || name; } catch {}
   const icon = (size: number, purpose: string) => ({ src: `/api/app-icon/${size}`, sizes: `${size}x${size}`, type: "image/png", purpose });
   return new Response(
     JSON.stringify({

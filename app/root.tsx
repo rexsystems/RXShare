@@ -17,10 +17,10 @@ export const links: LinksFunction = () => [
 ];
 
 export async function loader({ request }: { request: Request }) {
-  const { initDatabaseAsync, isFirstRun, queryOne } = await import("~/.server/db");
+  const { initDatabase, isFirstRun, queryOne } = await import("~/.server/db");
   const { generateCsrfToken, getCsrfFromCookie } = await import("~/.server/csrf");
   await import("~/.server/cleanup"); // Start cleanup jobs
-  await initDatabaseAsync();
+  await initDatabase();
   (await import("~/.server/media/backfill")).startBackfill();
   const url = new URL(request.url);
   const path = url.pathname;
@@ -47,7 +47,7 @@ export async function loader({ request }: { request: Request }) {
   let themeData: { primaryColor: string | null; backgroundPattern: string } | null = null;
   try {
     if (!isFirstRun()) {
-      const sys = queryOne<any>("SELECT primary_color, background_pattern FROM system_settings LIMIT 1");
+      const sys = await queryOne<any>("SELECT primary_color, background_pattern FROM system_settings LIMIT 1");
       if (sys) {
         themeData = {
           primaryColor: sys.primary_color || null,

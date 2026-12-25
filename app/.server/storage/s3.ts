@@ -1,12 +1,19 @@
+import { createReadStream } from "fs";
+import { rm, stat } from "fs/promises";
+import type { Readable } from "stream";
+import { Upload } from "@aws-sdk/lib-storage";
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import type { StorageAdapter } from "./adapter";
-import { encryptBuffer, decryptBuffer, getDecryptedSize, isEncryptionEnabled, ENCRYPTION_HEADER_LENGTH } from "../encryption";
+import { decryptBuffer, encryptBuffer, encryptFile, getDecryptedSize, isEncryptionEnabled, openEncrypted, toWeb } from "../encryption";
 
 function getClient() {
   return new S3Client({
     region: process.env.S3_REGION || "us-east-1",
     endpoint: process.env.S3_ENDPOINT || undefined,
     forcePathStyle: !!process.env.S3_ENDPOINT,
+    // Newer SDKs add checksum trailers by default, which R2, older MinIO and others reject
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED",
     credentials: {
       accessKeyId: process.env.S3_ACCESS_KEY || "",
       secretAccessKey: process.env.S3_SECRET_KEY || "",
@@ -14,27 +21,31 @@ function getClient() {
   });
 }
 
+const MB = 1024 * 1024;
 const bucket = () => process.env.S3_BUCKET || "rxshare";
 
 export function createS3Storage(): StorageAdapter {
   const client = getClient();
+  const objectSize = async (key: string) => (await client.send(new HeadObjectCommand({ Bucket: bucket(), Key: key }))).ContentLength ?? 0;
+  const objectRange = async (key: string, start: number, end: number) =>
+    (await client.send(new GetObjectCommand({ Bucket: bucket(), Key: key, Range: `bytes=${start}-${end}` }))).Body as Readable;
   return {
     async save(filePath: string, data: Buffer) {
       const toUpload = encryptBuffer(data);
       await client.send(new PutObjectCommand({ Bucket: bucket(), Key: filePath, Body: toUpload }));
     },
-    async saveStream(filePath: string, stream: ReadableStream<Uint8Array>) {
-      // Collect the stream into a buffer so we can encrypt it
-      const chunks: Uint8Array[] = [];
-      const reader = stream.getReader();
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) chunks.push(value);
+    async saveFile(filePath: string, source: string) {
+      const encrypted = isEncryptionEnabled() ? `${source}.enc` : null;
+      try {
+        if (encrypted) await encryptFile(source, encrypted);
+        const { size } = await stat(encrypted ?? source);
+        const object = { Bucket: bucket(), Key: filePath, Body: createReadStream(encrypted ?? source) };
+        if (size < 64 * MB) await client.send(new PutObjectCommand({ ...object, ContentLength: size }));
+        // One request may carry 5 GB at most, and a failed part is cheaper to repeat than a whole video
+        else await new Upload({ client, params: object, queueSize: 3, partSize: Math.max(16 * MB, Math.ceil(size / 9000)) }).done();
+      } finally {
+        if (encrypted) await rm(encrypted, { force: true });
       }
-      const data = Buffer.concat(chunks);
-      const toUpload = encryptBuffer(data);
-      await client.send(new PutObjectCommand({ Bucket: bucket(), Key: filePath, Body: toUpload }));
     },
     async read(filePath: string) {
       const res = await client.send(new GetObjectCommand({ Bucket: bucket(), Key: filePath }));
@@ -42,49 +53,17 @@ export function createS3Storage(): StorageAdapter {
       return decryptBuffer(raw);
     },
     async readStream(filePath: string) {
-      const res = await client.send(new GetObjectCommand({ Bucket: bucket(), Key: filePath }));
-      if (!isEncryptionEnabled() && res.ContentLength !== undefined) {
-        return { stream: res.Body!.transformToWebStream() as ReadableStream<Uint8Array>, size: res.ContentLength };
+      if (isEncryptionEnabled()) {
+        const size = await objectSize(filePath);
+        return openEncrypted({ size, range: (s, e) => objectRange(filePath, s, e) }, 0, getDecryptedSize(size) - 1);
       }
-      const raw = Buffer.from(await res.Body!.transformToByteArray());
-      const decrypted = decryptBuffer(raw);
-      const stream = new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(decrypted);
-          controller.close();
-        },
-      });
-      return { stream, size: decrypted.length };
+      const res = await client.send(new GetObjectCommand({ Bucket: bucket(), Key: filePath }));
+      return { stream: res.Body!.transformToWebStream() as ReadableStream<Uint8Array>, size: res.ContentLength ?? 0 };
     },
     async readRangeStream(filePath: string, start: number, end: number) {
-      if (isEncryptionEnabled()) {
-        // Encrypted file: must download and decrypt fully, then slice
-        const res = await client.send(new GetObjectCommand({ Bucket: bucket(), Key: filePath }));
-        const raw = Buffer.from(await res.Body!.transformToByteArray());
-        const decrypted = decryptBuffer(raw);
-        const totalSize = decrypted.length;
-        const slice = decrypted.subarray(start, end + 1);
-        const stream = new ReadableStream<Uint8Array>({
-          start(controller) {
-            controller.enqueue(slice);
-            controller.close();
-          },
-        });
-        return { stream, size: slice.length, totalSize };
-      }
-
-      // Unencrypted: use S3 range request directly
-      const res = await client.send(new GetObjectCommand({ Bucket: bucket(), Key: filePath, Range: `bytes=${start}-${end}` }));
-      const totalSize = res.ContentLength ?? (end - start + 1);
-      // Parse total size from Content-Range header if available
-      const contentRange = res.ContentRange; // e.g. "bytes 0-999/5000"
-      let fullSize = totalSize;
-      if (contentRange) {
-        const match = contentRange.match(/\/(\d+)/);
-        if (match) fullSize = parseInt(match[1], 10);
-      }
-      const stream = res.Body!.transformToWebStream() as ReadableStream<Uint8Array>;
-      return { stream, size: end - start + 1, totalSize: fullSize };
+      const size = await objectSize(filePath);
+      if (isEncryptionEnabled()) return openEncrypted({ size, range: (s, e) => objectRange(filePath, s, e) }, start, end);
+      return { stream: toWeb(await objectRange(filePath, start, end)), size: end - start + 1, totalSize: size };
     },
     async getSize(filePath: string) {
       const res = await client.send(new HeadObjectCommand({ Bucket: bucket(), Key: filePath }));

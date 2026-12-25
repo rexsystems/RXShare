@@ -6,8 +6,8 @@ import { validateCsrf } from "~/.server/csrf";
 
 export async function loader({ request }: { request: Request }) {
   const session = await getSession(request);
-  if (!session || !isAdmin(session.user.id)) return Response.json({ error: "Forbidden" }, { status: 403 });
-  const settings = queryOne<any>("SELECT * FROM system_settings LIMIT 1");
+  if (!session || !await isAdmin(session.user.id)) return Response.json({ error: "Forbidden" }, { status: 403 });
+  const settings = await queryOne<any>("SELECT * FROM system_settings LIMIT 1");
   return Response.json(settings);
 }
 
@@ -23,13 +23,13 @@ export async function action({ request }: { request: Request }) {
   if (limited) return limited;
 
   const session = await getSession(request);
-  if (!session || !isAdmin(session.user.id)) return Response.json({ error: "Forbidden" }, { status: 403 });
+  if (!session || !await isAdmin(session.user.id)) return Response.json({ error: "Forbidden" }, { status: 403 });
 
   const body = await request.json();
-  const sys = queryOne<any>("SELECT id FROM system_settings LIMIT 1");
+  const sys = await queryOne<any>("SELECT id FROM system_settings LIMIT 1");
   if (!sys) return Response.json({ error: "No system settings" }, { status: 500 });
 
-  const allowed = ["site_name", "site_description", "base_url", "allow_registration", "allow_login", "allow_email", "default_quota", "max_upload_size", "primary_color", "accent_color", "dashboard_layout", "logo_url", "background_pattern", "captcha_provider", "captcha_site_key", "captcha_secret_key", "captcha_on_login", "captcha_on_signup", "captcha_on_upload", "show_powered_by", "user_controlled_layout", "default_invite_quota", "resend_api_key", "email_from"];
+  const allowed = ["site_name", "site_description", "base_url", "allow_registration", "allow_login", "allow_email", "default_quota", "max_upload_size", "primary_color", "accent_color", "dashboard_layout", "logo_url", "background_pattern", "captcha_provider", "captcha_site_key", "captcha_secret_key", "captcha_on_login", "captcha_on_signup", "show_powered_by", "user_controlled_layout", "default_invite_quota", "resend_api_key", "email_from"];
   const colorFields = ["primary_color", "accent_color"];
   const sets: string[] = [];
   const vals: any[] = [];
@@ -57,6 +57,6 @@ export async function action({ request }: { request: Request }) {
   vals.push(new Date().toISOString());
   vals.push(sys.id);
 
-  execute(`UPDATE system_settings SET ${sets.join(", ")} WHERE id = ?`, vals);
+  await execute(`UPDATE system_settings SET ${sets.join(", ")} WHERE id = ?`, vals);
   return Response.json({ ok: true });
 }

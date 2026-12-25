@@ -1,6 +1,9 @@
+import "~/.server/config";
+
 export interface StorageAdapter {
   save(filePath: string, data: Buffer): Promise<void>;
-  saveStream(filePath: string, stream: ReadableStream<Uint8Array>): Promise<void>;
+  /** Stores a complete local file without loading it into memory. The source may be moved, or left for the caller to remove. */
+  saveFile(filePath: string, source: string): Promise<void>;
   read(filePath: string): Promise<Buffer>;
   readStream(filePath: string): Promise<{ stream: ReadableStream<Uint8Array>; size: number }>;
   readRangeStream(filePath: string, start: number, end: number): Promise<{ stream: ReadableStream<Uint8Array>; size: number; totalSize: number }>;

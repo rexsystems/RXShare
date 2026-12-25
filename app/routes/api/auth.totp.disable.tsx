@@ -22,7 +22,7 @@ export async function action({ request }: { request: Request }) {
     return Response.json({ error: "Verification code required" }, { status: 400 });
   }
 
-  const secret = getTotpSecret(session.user.id);
+  const secret = await getTotpSecret(session.user.id);
   if (!secret) {
     return Response.json({ error: "2FA not enabled" }, { status: 400 });
   }
@@ -32,8 +32,8 @@ export async function action({ request }: { request: Request }) {
     return Response.json({ error: "Invalid verification code" }, { status: 400 });
   }
 
-  disableTotp(session.user.id);
-  logAudit("2fa.disable", { userId: session.user.id, ip: getClientIp(request) });
+  await disableTotp(session.user.id);
+  await logAudit("2fa.disable", { userId: session.user.id, ip: getClientIp(request) });
 
   return Response.json({ ok: true });
 }

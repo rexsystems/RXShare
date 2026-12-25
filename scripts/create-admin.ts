@@ -12,9 +12,9 @@ async function main() {
     process.exit(1);
   }
 
-  initDatabase();
+  await initDatabase();
 
-  const existing = queryOne<any>("SELECT id FROM users WHERE email = ?", [email.toLowerCase()]);
+  const existing = await queryOne<any>("SELECT id FROM users WHERE email = ?", [email.toLowerCase()]);
   if (existing) {
     console.error("User with this email already exists");
     process.exit(1);
@@ -31,9 +31,9 @@ async function main() {
   const passwordHash = await hashPassword(password);
   const now = new Date().toISOString();
 
-  execute("INSERT INTO users (id, email, username, password_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+  await execute("INSERT INTO users (id, email, username, password_hash, created_at) VALUES (?, ?, ?, ?, ?)",
     [userId, email.toLowerCase(), sanitized, passwordHash, now]);
-  execute("INSERT INTO user_settings (id, user_id, is_admin, created_at, updated_at) VALUES (?, ?, 1, ?, ?)",
+  await execute("INSERT INTO user_settings (id, user_id, is_admin, disk_quota, max_upload_size, created_at, updated_at) VALUES (?, ?, 1, 0, 0, ?, ?)",
     [nanoid(), userId, now, now]);
 
   markSetupDone();

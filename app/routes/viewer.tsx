@@ -11,13 +11,13 @@ import { codeToHtml } from "shiki";
 import QRCode from "qrcode";
 
 export async function loader({ params, request }: { params: { fileName: string }; request: Request }) {
-  const upload = queryOne<any>("SELECT u.*, us.embed_title, us.embed_description, us.embed_color, us.embed_author, us.embed_site_name, us.embed_logo_url, us.custom_path, usr.username FROM uploads u LEFT JOIN user_settings us ON u.user_id = us.user_id LEFT JOIN users usr ON u.user_id = usr.id WHERE u.file_name = ?", [params.fileName]);
+  const upload = await queryOne<any>("SELECT u.*, us.embed_title, us.embed_description, us.embed_color, us.embed_author, us.embed_site_name, us.embed_logo_url, us.custom_path, usr.username FROM uploads u LEFT JOIN user_settings us ON u.user_id = us.user_id LEFT JOIN users usr ON u.user_id = usr.id WHERE u.file_name = ?", [params.fileName]);
   const access = await checkAccess(upload, request);
   if (!access.ok) {
     if (access.reason === "expired") throw new Response("This link has expired", { status: 410, statusText: "This link has expired." });
     if (access.reason === "missing") throw new Response("Not Found", { status: 404 });
     // Return minimal data for password gate
-    const sys = queryOne<any>("SELECT primary_color, background_pattern FROM system_settings LIMIT 1");
+    const sys = await queryOne<any>("SELECT primary_color, background_pattern FROM system_settings LIMIT 1");
     return { passwordRequired: true, fileName: params.fileName, originalName: upload.original_name, backgroundPattern: sys?.background_pattern || "none" };
   }
 
@@ -28,14 +28,14 @@ export async function loader({ params, request }: { params: { fileName: string }
   let setCookieHeader: string | null = null;
 
   if (!alreadyViewed) {
-    execute("UPDATE uploads SET views = views + 1 WHERE id = ?", [upload.id]);
+    await execute("UPDATE uploads SET views = views + 1 WHERE id = ?", [upload.id]);
     upload.views = (upload.views || 0) + 1;
     // Set a cookie that expires in 1 hour to prevent re-counting
     setCookieHeader = `${viewedKey}=1; Path=/v/${params.fileName}; Max-Age=3600; HttpOnly; SameSite=Lax${process.env.NODE_ENV === "production" ? "; Secure" : ""}`;
   }
 
-  const baseUrl = getBaseUrl(request);
-  const sys = queryOne<any>("SELECT primary_color, background_pattern, show_powered_by FROM system_settings LIMIT 1");
+  const baseUrl = await getBaseUrl(request);
+  const sys = await queryOne<any>("SELECT primary_color, background_pattern, show_powered_by FROM system_settings LIMIT 1");
   const shown = {
     ...publicFields(upload),
     webImage: isWebImage(upload.mime_type),

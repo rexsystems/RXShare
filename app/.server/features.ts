@@ -1,4 +1,4 @@
-import { query, queryOne, execute } from "./db";
+import { query, queryOne, execute, transaction } from "./db";
 
 export interface FeatureFlag {
   key: string;
@@ -26,28 +26,24 @@ const DEFAULTS: Omit<FeatureFlag, "enabled" | "members_enabled">[] = [
   { key: "photo_map", label: "Photo Map", description: "Show photos on a map. Map images load from OpenStreetMap in the visitor's browser" },
 ];
 
-/** Ensure all default flags exist in DB */
-export function ensureFeatureFlags(): void {
-  for (const d of DEFAULTS) {
-    const exists = queryOne<any>("SELECT key FROM feature_flags WHERE key = ?", [d.key]);
-    if (!exists) {
-      execute(
-        "INSERT INTO feature_flags (key, label, description, enabled, members_enabled) VALUES (?, ?, ?, 1, 1)",
-        [d.key, d.label, d.description]
-      );
-    }
-  }
+let seeded: Promise<unknown> | null = null;
+/** Adds flags that are new in this version, once per start. Several requests can get here at the same moment. */
+export function ensureFeatureFlags(): Promise<unknown> {
+  seeded ??= transaction(DEFAULTS.map((d) => [
+    "INSERT OR IGNORE INTO feature_flags (`key`, label, description, enabled, members_enabled) VALUES (?, ?, ?, 1, 1)", [d.key, d.label, d.description],
+  ])).catch((err) => { seeded = null; throw err; });
+  return seeded;
 }
 
 /** Get all feature flags */
-export function getFeatureFlags(): FeatureFlag[] {
-  ensureFeatureFlags();
-  return query<FeatureFlag>("SELECT * FROM feature_flags ORDER BY label");
+export async function getFeatureFlags(): Promise<FeatureFlag[]> {
+  await ensureFeatureFlags();
+  return await query<FeatureFlag>("SELECT * FROM feature_flags ORDER BY label");
 }
 
 /** Check if a feature is enabled (optionally check member access) */
-export function isFeatureEnabled(key: string, isAdmin: boolean = false): boolean {
-  const flag = queryOne<FeatureFlag>("SELECT enabled, members_enabled FROM feature_flags WHERE key = ?", [key]);
+export async function isFeatureEnabled(key: string, isAdmin: boolean = false): Promise<boolean> {
+  const flag = await queryOne<FeatureFlag>("SELECT enabled, members_enabled FROM feature_flags WHERE `key` = ?", [key]);
   if (!flag) return DEFAULTS.some((d) => d.key === key); // not seeded yet: every feature starts enabled
   if (!flag.enabled) return false;
   if (isAdmin) return true;
@@ -55,13 +51,13 @@ export function isFeatureEnabled(key: string, isAdmin: boolean = false): boolean
 }
 
 /** Update a feature flag */
-export function updateFeatureFlag(key: string, enabled: boolean, membersEnabled: boolean): void {
-  execute("UPDATE feature_flags SET enabled = ?, members_enabled = ? WHERE key = ?", [enabled ? 1 : 0, membersEnabled ? 1 : 0, key]);
+export async function updateFeatureFlag(key: string, enabled: boolean, membersEnabled: boolean): Promise<void> {
+  await execute("UPDATE feature_flags SET enabled = ?, members_enabled = ? WHERE `key` = ?", [enabled ? 1 : 0, membersEnabled ? 1 : 0, key]);
 }
 
 /** Get flags as a simple map for client-side use */
-export function getFeatureFlagsMap(isAdmin: boolean = false): Record<string, boolean> {
-  const flags = getFeatureFlags();
+export async function getFeatureFlagsMap(isAdmin: boolean = false): Promise<Record<string, boolean>> {
+  const flags = await getFeatureFlags();
   const map: Record<string, boolean> = {};
   for (const f of flags) {
     if (!f.enabled) { map[f.key] = false; continue; }

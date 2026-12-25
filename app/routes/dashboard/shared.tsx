@@ -12,7 +12,7 @@ import { cn } from "~/lib/utils";
 
 export async function loader({ request }: { request: Request }) {
   const { user } = await requirePage(request);
-  return { shares: getShares(user.id), now: new Date().toISOString() };
+  return { shares: await getShares(user.id), now: new Date().toISOString() };
 }
 
 export const meta = () => [{ title: "Shared links" }];

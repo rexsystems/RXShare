@@ -9,8 +9,8 @@ import { logAudit, getClientIp } from "~/.server/audit";
 
 export async function loader({ request }: { request: Request }) {
   const session = await getSession(request);
-  if (!session || !isAdmin(session.user.id)) return Response.json({ error: "Forbidden" }, { status: 403 });
-  const webhooks = query<any>("SELECT * FROM webhooks ORDER BY created_at DESC");
+  if (!session || !await isAdmin(session.user.id)) return Response.json({ error: "Forbidden" }, { status: 403 });
+  const webhooks = await query<any>("SELECT * FROM webhooks ORDER BY created_at DESC");
   return Response.json({ webhooks });
 }
 
@@ -19,7 +19,7 @@ export async function action({ request }: { request: Request }) {
   if (csrfError) return csrfError;
 
   const session = await getSession(request);
-  if (!session || !isAdmin(session.user.id)) return Response.json({ error: "Forbidden" }, { status: 403 });
+  if (!session || !await isAdmin(session.user.id)) return Response.json({ error: "Forbidden" }, { status: 403 });
 
   if (request.method === "POST") {
     const limited = rateLimit("webhook-create", request, 20, 10 * 60 * 1000);
@@ -44,29 +44,29 @@ export async function action({ request }: { request: Request }) {
     } catch { return Response.json({ error: "Invalid URL" }, { status: 400 }); }
     const id = nanoid();
     const secret = crypto.randomBytes(32).toString("hex");
-    execute("INSERT INTO webhooks (id, name, url, events, secret) VALUES (?, ?, ?, ?, ?)",
+    await execute("INSERT INTO webhooks (id, name, url, events, secret) VALUES (?, ?, ?, ?, ?)",
       [id, name.trim(), url.trim(), events || "upload,delete", secret]);
-    logAudit("webhook.create", { userId: session.user.id, targetType: "webhook", targetId: id, details: name.trim(), ip: getClientIp(request) });
+    await logAudit("webhook.create", { userId: session.user.id, targetType: "webhook", targetId: id, details: name.trim(), ip: getClientIp(request) });
     return Response.json({ id, secret });
   }
 
   if (request.method === "DELETE") {
     const { id } = await request.json();
-    execute("DELETE FROM webhooks WHERE id = ?", [id]);
-    logAudit("webhook.delete", { userId: session.user.id, targetType: "webhook", targetId: id, ip: getClientIp(request) });
+    await execute("DELETE FROM webhooks WHERE id = ?", [id]);
+    await logAudit("webhook.delete", { userId: session.user.id, targetType: "webhook", targetId: id, ip: getClientIp(request) });
     return Response.json({ ok: true });
   }
 
   if (request.method === "PATCH") {
     const { id, is_active, events } = await request.json();
-    if (is_active !== undefined) execute("UPDATE webhooks SET is_active = ? WHERE id = ?", [is_active ? 1 : 0, id]);
+    if (is_active !== undefined) await execute("UPDATE webhooks SET is_active = ? WHERE id = ?", [is_active ? 1 : 0, id]);
     if (events !== undefined) {
       // Validate events are known values
       const validEvents = ["upload", "delete", "login", "signup", "user.create", "user.delete", "*"];
       const eventList = String(events).split(",").map((e: string) => e.trim()).filter((e: string) => validEvents.includes(e));
-      if (eventList.length > 0) execute("UPDATE webhooks SET events = ? WHERE id = ?", [eventList.join(","), id]);
+      if (eventList.length > 0) await execute("UPDATE webhooks SET events = ? WHERE id = ?", [eventList.join(","), id]);
     }
-    logAudit("webhook.update", { userId: session.user.id, targetType: "webhook", targetId: id, ip: getClientIp(request) });
+    await logAudit("webhook.update", { userId: session.user.id, targetType: "webhook", targetId: id, ip: getClientIp(request) });
     return Response.json({ ok: true });
   }
 

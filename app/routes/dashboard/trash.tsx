@@ -15,8 +15,8 @@ const QUERY = "view=trash";
 
 export async function loader({ request }: { request: Request }) {
   const { user } = await requirePage(request, "trash");
-  const size = queryOne<{ size: number }>("SELECT COALESCE(SUM(file_size), 0) AS size FROM uploads WHERE user_id = ? AND deleted_at IS NOT NULL", [user.id])!.size;
-  return { buckets: getBuckets(user.id, new URLSearchParams(QUERY)), size };
+  const size = (await queryOne<{ size: number }>("SELECT COALESCE(SUM(file_size), 0) AS size FROM uploads WHERE user_id = ? AND deleted_at IS NOT NULL", [user.id]))!.size;
+  return { buckets: await getBuckets(user.id, new URLSearchParams(QUERY)), size };
 }
 
 export const meta = () => [{ title: "Trash" }];

@@ -15,11 +15,11 @@ export async function action({ request }: { request: Request }) {
   if (limited) return limited;
 
   const session = await getSession(request);
-  if (!session || !isAdmin(session.user.id)) return Response.json({ error: "Forbidden" }, { status: 403 });
+  if (!session || !await isAdmin(session.user.id)) return Response.json({ error: "Forbidden" }, { status: 403 });
 
   // Find all uploads trashed more than 30 days ago
   const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
-  const expired = query<any>("SELECT * FROM uploads WHERE deleted_at IS NOT NULL AND deleted_at < ?", [cutoff]);
+  const expired = await query<any>("SELECT * FROM uploads WHERE deleted_at IS NOT NULL AND deleted_at < ?", [cutoff]);
 
   return Response.json({ ok: true, deleted: await purge(expired) });
 }

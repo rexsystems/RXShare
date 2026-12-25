@@ -10,7 +10,7 @@ const QUERY = "view=archive";
 
 export async function loader({ request }: { request: Request }) {
   const { user } = await requirePage(request);
-  return { buckets: getBuckets(user.id, new URLSearchParams(QUERY)) };
+  return { buckets: await getBuckets(user.id, new URLSearchParams(QUERY)) };
 }
 
 export const meta = () => [{ title: "Archive" }];

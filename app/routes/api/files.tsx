@@ -15,7 +15,7 @@ export async function loader({ request }: { request: Request }) {
   path = posix.resolve("/", path).slice(1);
   if (!path) return new Response("Not Found", { status: 404 });
 
-  const upload = findByPath(path);
+  const upload = await findByPath(path);
   // Avatars are the only stored files without an upload row that are meant to be public
   if (!upload && !path.startsWith("avatars/")) return new Response("Not Found", { status: 404 });
 

@@ -14,7 +14,7 @@ import { countLabel, dateRange, mediaUrl } from "~/lib/photos";
 
 export async function loader({ request }: { request: Request }) {
   const { user } = await requirePage(request);
-  return { albums: getAlbums(user.id) };
+  return { albums: await getAlbums(user.id) };
 }
 
 export const meta = () => [{ title: "Albums" }];

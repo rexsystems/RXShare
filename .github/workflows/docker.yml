@@ -47,6 +47,26 @@ jobs:
         with:
           images: ${{ env.IMAGE }}
 
+      # Try the image before anybody can pull it: set up, upload a HEIC and a video, restart
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: rxshare:test
+          cache-from: type=gha,scope=${{ matrix.suffix }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.suffix }}
+
+      - name: Smoke test
+        run: |
+          docker image ls rxshare:test
+          docker run -d --name rxshare -p 6910:3000 -v rxshare-test:/app/data rxshare:test
+          trap 'docker logs rxshare | grep -v " 200 "' ERR
+          node scripts/smoke.mjs http://localhost:6910
+          docker restart rxshare
+          node scripts/smoke.mjs http://localhost:6910 again
+          docker rm -f rxshare
+
       # Each architecture builds natively and is pushed by digest; the merge job stitches them together.
       - id: build
         uses: docker/build-push-action@v7

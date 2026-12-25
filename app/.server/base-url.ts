@@ -1,8 +1,8 @@
 import { queryOne } from "~/.server/db";
 
-export function getBaseUrl(request?: Request): string {
+export async function getBaseUrl(request?: Request): Promise<string> {
   try {
-    const sys = queryOne<{ base_url: string | null }>("SELECT base_url FROM system_settings LIMIT 1");
+    const sys = await queryOne<{ base_url: string | null }>("SELECT base_url FROM system_settings LIMIT 1");
     if (sys?.base_url?.trim()) return sys.base_url.trim();
   } catch {}
   if (process.env.BASE_URL) return process.env.BASE_URL.trim();

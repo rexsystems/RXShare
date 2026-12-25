@@ -32,27 +32,36 @@ export async function action({ request }: { request: Request }) {
   // Check registration allowed (unless setup on first run)
   const isSetupMode = isSetup && isFirstRun();
   if (!isSetupMode) {
-    const sys = queryOne<any>("SELECT allow_registration FROM system_settings LIMIT 1");
+    const sys = await queryOne<any>("SELECT allow_registration FROM system_settings LIMIT 1");
     if (sys && !sys.allow_registration) {
       // Check if invite code is provided
       if (!body.invite_code) return Response.json({ error: "Registration is disabled" }, { status: 403 });
-      const invite = queryOne<any>("SELECT * FROM invites WHERE code = ?", [body.invite_code]);
+      const invite = await queryOne<any>("SELECT * FROM invites WHERE code = ?", [body.invite_code]);
       if (!invite) return Response.json({ error: "Invalid invite code" }, { status: 403 });
       if (invite.expires_at && new Date(invite.expires_at) < new Date()) return Response.json({ error: "Invite expired" }, { status: 403 });
       if (invite.uses >= invite.max_uses) return Response.json({ error: "Invite fully used" }, { status: 403 });
     }
   }
 
+  // Take the invite's place first, so two people cannot both sign up with its last use
+  const invited = !isSetupMode && !!body.invite_code;
+  if (invited) {
+    const { changes } = await execute("UPDATE invites SET uses = uses + 1 WHERE code = ? AND uses < max_uses", [String(body.invite_code)]);
+    if (changes === 0) return Response.json({ error: "Invite fully used" }, { status: 403 });
+  }
+
+  let created = false;
   try {
     const user = await createUser(email, password, username);
+    created = true;
 
     if (isSetupMode) {
-      // Make admin
-      execute("UPDATE user_settings SET is_admin = 1 WHERE user_id = ?", [user.id]);
+      // The owner of the server gets no storage limits (0 = unlimited)
+      await execute("UPDATE user_settings SET is_admin = 1, disk_quota = 0, max_upload_size = 0 WHERE user_id = ?", [user.id]);
       // Create system settings
-      const existing = queryOne<any>("SELECT id FROM system_settings LIMIT 1");
+      const existing = await queryOne<any>("SELECT id FROM system_settings LIMIT 1");
       if (!existing) {
-        execute(
+        await execute(
           "INSERT INTO system_settings (id, site_name, base_url, captcha_provider, captcha_site_key, captcha_secret_key, captcha_on_login, captcha_on_signup, resend_api_key, email_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
           [nanoid(), siteName || "RXShare", baseUrl || null, captchaProvider || "none", captchaSiteKey || null, captchaSecretKey || null, captchaOnLogin ? 1 : 0, captchaOnSignup ? 1 : 0, resendApiKey || null, emailFrom || null]
         );
@@ -67,13 +76,11 @@ export async function action({ request }: { request: Request }) {
       return Response.json({ user }, { headers });
     }
 
-    // Mark invite as used if applicable
-    if (body.invite_code) {
-      execute("UPDATE invites SET uses = uses + 1, used_by = ? WHERE code = ?", [user.id, body.invite_code]);
-    }
+    if (invited) await execute("UPDATE invites SET used_by = ? WHERE code = ?", [user.id, String(body.invite_code)]);
 
     return Response.json({ user });
   } catch (err: any) {
+    if (invited && !created) await execute("UPDATE invites SET uses = uses - 1 WHERE code = ?", [String(body.invite_code)]);
     return Response.json({ error: err.message }, { status: 400 });
   }
 }

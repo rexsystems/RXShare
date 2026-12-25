@@ -6,7 +6,7 @@ import { MEDIA_VERSION, processMedia } from "./process";
 async function run() {
   let done = 0;
   for (;;) {
-    const rows = query<any>(
+    const rows = await query<any>(
       `SELECT id, file_path, mime_type, original_name, thumbnail_path, preview_path FROM uploads
        WHERE media_version < ? ORDER BY created_at DESC LIMIT 100`,
       [MEDIA_VERSION]
@@ -15,7 +15,7 @@ async function run() {
     for (const row of rows) {
       const mime = resolveMime(row.mime_type, row.original_name);
       if (mime !== row.mime_type && mediaKind(mime)) {
-        execute("UPDATE uploads SET mime_type = ? WHERE id = ?", [mime, row.id]);
+        await execute("UPDATE uploads SET mime_type = ? WHERE id = ?", [mime, row.id]);
         row.mime_type = mime;
       }
       await processMedia(row);

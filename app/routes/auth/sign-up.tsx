@@ -15,7 +15,7 @@ export async function loader({ request }: { request: Request }) {
   
   if (isFirstRun()) return { settings: null };
   try {
-    const settings = queryOne<any>("SELECT site_name, site_description, allow_registration, allow_login, primary_color, accent_color, logo_url, background_pattern, captcha_provider, captcha_site_key, captcha_on_signup FROM system_settings LIMIT 1");
+    const settings = await queryOne<any>("SELECT site_name, site_description, allow_registration, allow_login, primary_color, accent_color, logo_url, background_pattern, captcha_provider, captcha_site_key, captcha_on_signup FROM system_settings LIMIT 1");
     return { settings: settings || null };
   } catch {
     return { settings: null };

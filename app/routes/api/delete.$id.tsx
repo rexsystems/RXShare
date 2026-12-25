@@ -18,14 +18,14 @@ export async function action({ request, params }: { request: Request; params: { 
   const session = await getSession(request);
   if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
-  const upload = queryOne<any>("SELECT * FROM uploads WHERE id = ? AND user_id = ?", [params.id, session.user.id]);
+  const upload = await queryOne<any>("SELECT * FROM uploads WHERE id = ? AND user_id = ?", [params.id, session.user.id]);
   if (!upload) return Response.json({ error: "Not found" }, { status: 404 });
 
   // Soft delete: move to trash instead of permanent deletion
-  execute("UPDATE uploads SET deleted_at = ? WHERE id = ?", [new Date().toISOString(), params.id]);
+  await execute("UPDATE uploads SET deleted_at = ? WHERE id = ?", [new Date().toISOString(), params.id]);
 
-  logAudit("delete", { userId: session.user.id, targetType: "upload", targetId: params.id, details: upload.original_name, ip: getClientIp(request) });
-  dispatchWebhook("delete", { id: params.id, fileName: upload.file_name, originalName: upload.original_name });
+  await logAudit("delete", { userId: session.user.id, targetType: "upload", targetId: params.id, details: upload.original_name, ip: getClientIp(request) });
+  await dispatchWebhook("delete", { id: params.id, fileName: upload.file_name, originalName: upload.original_name });
 
   return Response.json({ ok: true });
 }

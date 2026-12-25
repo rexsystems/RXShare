@@ -126,7 +126,8 @@ function NavRow({ items }: { items: NavItem[] }) {
 }
 
 function StorageMeter({ used, quota }: { used: number; quota: number }) {
-  const percent = Math.min((used / Math.max(quota, 1)) * 100, 100);
+  if (quota === 0) return <p className="px-3 text-xs text-muted-foreground">{formatFileSize(used)} used</p>;
+  const percent = Math.min((used / quota) * 100, 100);
   return (
     <div className="px-3 text-xs text-muted-foreground">
       <p>{formatFileSize(used)} of {formatFileSize(quota)} used</p>

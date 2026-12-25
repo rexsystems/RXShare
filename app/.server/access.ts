@@ -45,8 +45,8 @@ export async function checkAccess(upload: AccessRow | undefined, request: Reques
 /** SQL for "anyone may list this without a password", for public profile pages */
 export const PUBLICLY_LISTED = "is_public = 1 AND deleted_at IS NULL AND password_hash IS NULL AND (expires_at IS NULL OR expires_at > ?)";
 
-export function findByPath(path: string): (AccessRow & { original_name: string; file_path: string; mime_type: string }) | undefined {
-  return queryOne(
+export async function findByPath(path: string): Promise<(AccessRow & { original_name: string; file_path: string; mime_type: string }) | undefined> {
+  return await queryOne(
     `SELECT id, user_id, is_public, password_hash, expires_at, deleted_at, original_name, file_path, mime_type FROM uploads
      WHERE file_path = ? OR thumbnail_path = ? OR preview_path = ? OR display_path = ?`,
     [path, path, path, path]

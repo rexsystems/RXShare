@@ -11,7 +11,7 @@ export async function action({ request, params }: { request: Request; params: { 
   if (csrfError) return csrfError;
 
   const session = await getSession(request);
-  if (!session || !isAdmin(session.user.id)) return Response.json({ error: "Forbidden" }, { status: 403 });
+  if (!session || !await isAdmin(session.user.id)) return Response.json({ error: "Forbidden" }, { status: 403 });
 
   // Rate limit admin actions: 30 per 10 minutes
   const limited = rateLimit("admin-users", request, 30, 10 * 60 * 1000);
@@ -43,14 +43,14 @@ export async function action({ request, params }: { request: Request; params: { 
     sets.push("updated_at = ?");
     vals.push(new Date().toISOString());
     vals.push(userId);
-    execute(`UPDATE user_settings SET ${sets.join(", ")} WHERE user_id = ?`, vals);
+    await execute(`UPDATE user_settings SET ${sets.join(", ")} WHERE user_id = ?`, vals);
     return Response.json({ ok: true });
   }
 
   if (request.method === "DELETE") {
     if (userId === session.user.id) return Response.json({ error: "Cannot delete yourself" }, { status: 400 });
     // Delete user's files from storage (parallel)
-    const uploads = query<any>("SELECT file_path, thumbnail_path, preview_path, display_path FROM uploads WHERE user_id = ?", [userId]);
+    const uploads = await query<any>("SELECT file_path, thumbnail_path, preview_path, display_path FROM uploads WHERE user_id = ?", [userId]);
     const storage = await getStorage();
     const deleteOps = uploads.flatMap((u: any) => [
       storage.delete(u.file_path),
@@ -60,10 +60,10 @@ export async function action({ request, params }: { request: Request; params: { 
     ].filter(Boolean));
     await Promise.allSettled(deleteOps);
     // Delete from DB (cascades handle related tables)
-    execute("DELETE FROM uploads WHERE user_id = ?", [userId]);
-    execute("DELETE FROM api_tokens WHERE user_id = ?", [userId]);
-    execute("DELETE FROM user_settings WHERE user_id = ?", [userId]);
-    execute("DELETE FROM users WHERE id = ?", [userId]);
+    await execute("DELETE FROM uploads WHERE user_id = ?", [userId]);
+    await execute("DELETE FROM api_tokens WHERE user_id = ?", [userId]);
+    await execute("DELETE FROM user_settings WHERE user_id = ?", [userId]);
+    await execute("DELETE FROM users WHERE id = ?", [userId]);
     return Response.json({ ok: true });
   }
 

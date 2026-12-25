@@ -1,15 +1,18 @@
-export interface DatabaseAdapter {
-  query<T = any>(sql: string, params?: any[]): T[];
-  queryOne<T = any>(sql: string, params?: any[]): T | undefined;
-  execute(sql: string, params?: any[]): DbResult;
-  exec(sql: string): void;
-  transaction<T>(fn: () => T): T;
-  close(): void;
-}
+import "~/.server/config";
 
-export interface DbResult {
-  changes: number;
-  lastInsertRowid?: number | bigint;
+export type Statement = [sql: string, params?: any[]];
+
+export interface DbResult { changes: number }
+
+/** Everything is async so that a database on the network can be used. SQLite answers right away. */
+export interface DatabaseAdapter {
+  query<T = any>(sql: string, params?: any[]): Promise<T[]>;
+  execute(sql: string, params?: any[]): Promise<DbResult>;
+  /** Runs statements in order, all or nothing */
+  transaction(statements: Statement[]): Promise<DbResult[]>;
+  /** Creates or upgrades the tables */
+  migrate(): Promise<void>;
+  close(): Promise<void>;
 }
 
 export type DbType = "sqlite" | "mysql";

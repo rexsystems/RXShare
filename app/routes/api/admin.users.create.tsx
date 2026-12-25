@@ -11,7 +11,7 @@ export async function action({ request }: { request: Request }) {
   if (csrfError) return csrfError;
 
   const session = await getSession(request);
-  if (!session || !isAdmin(session.user.id)) return Response.json({ error: "Forbidden" }, { status: 403 });
+  if (!session || !await isAdmin(session.user.id)) return Response.json({ error: "Forbidden" }, { status: 403 });
 
   const limited = rateLimit("admin-create-user", request, 20, 10 * 60 * 1000);
   if (limited) return limited;
@@ -24,7 +24,7 @@ export async function action({ request }: { request: Request }) {
   try {
     const user = await createUser(email, password, username);
     if (is_admin) {
-      execute("UPDATE user_settings SET is_admin = 1 WHERE user_id = ?", [user.id]);
+      await execute("UPDATE user_settings SET is_admin = 1 WHERE user_id = ?", [user.id]);
     }
     return Response.json({ ok: true, user });
   } catch (err: any) {

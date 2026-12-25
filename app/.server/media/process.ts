@@ -1,6 +1,9 @@
-import { mkdtemp, rm, writeFile } from "fs/promises";
+import { createWriteStream } from "fs";
+import { mkdtemp, readFile, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
+import { Readable } from "stream";
+import { pipeline } from "stream/promises";
 import sharp, { type Sharp } from "sharp";
 import { rgbaToThumbHash } from "thumbhash";
 import { execute } from "~/.server/db";
@@ -38,15 +41,15 @@ async function blurHash(image: Sharp): Promise<string> {
   return Buffer.from(rgbaToThumbHash(info.width, info.height, data)).toString("base64");
 }
 
-async function withVideoFile<T>(source: Source, data: Buffer | null, fn: (path: string) => Promise<T>): Promise<T> {
+async function withVideoFile<T>(source: Source, localFile: string | undefined, fn: (path: string) => Promise<T>): Promise<T> {
   const storage = await getStorage();
-  const direct = storage.localPath?.(source.file_path);
+  const direct = localFile ?? storage.localPath?.(source.file_path);
   if (direct) return fn(direct);
   // Encrypted or remote: ffmpeg needs a seekable plain file
   const dir = await mkdtemp(join(tmpdir(), "rxshare-"));
   try {
     const path = join(dir, "video");
-    await writeFile(path, data ?? (await storage.read(source.file_path)));
+    await pipeline(Readable.fromWeb((await storage.readStream(source.file_path)).stream as any), createWriteStream(path));
     return await fn(path);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -57,10 +60,10 @@ async function withVideoFile<T>(source: Source, data: Buffer | null, fn: (path: 
  * Everything the photo library needs to know about one upload: thumbnail, screen-size version, social preview,
  * capture date, place, camera and duplicate fingerprint. Never throws; a file that cannot be read keeps working as a plain file.
  */
-export async function processMedia(source: Source, opts: { data?: Buffer; fallbackDate?: string | null } = {}): Promise<MediaResult> {
+export async function processMedia(source: Source, opts: { /** a plain copy of the file on this machine */ localFile?: string; fallbackDate?: string | null } = {}): Promise<MediaResult> {
   const kind = mediaKind(source.mime_type);
   // Recorded before the work starts, so a file that crashes the process is not retried on every boot
-  execute("UPDATE uploads SET media_version = ?, media_kind = ? WHERE id = ?", [MEDIA_VERSION, kind, source.id]);
+  await execute("UPDATE uploads SET media_version = ?, media_kind = ? WHERE id = ?", [MEDIA_VERSION, kind, source.id]);
   if (!kind) return { thumbnailPath: null, previewPath: null };
 
   let image: Sharp | null = null;
@@ -72,7 +75,7 @@ export async function processMedia(source: Source, opts: { data?: Buffer; fallba
   try {
     if (kind === "video") {
       if (await hasFfmpeg()) {
-        await withVideoFile(source, opts.data ?? null, async (path) => {
+        await withVideoFile(source, opts.localFile, async (path) => {
           const probe = await probeVideo(path);
           size = probe;
           duration = probe.duration;
@@ -81,7 +84,7 @@ export async function processMedia(source: Source, opts: { data?: Buffer; fallba
         });
       }
     } else {
-      const data = opts.data ?? (await (await getStorage()).read(source.file_path));
+      const data = opts.localFile ? await readFile(opts.localFile) : await (await getStorage()).read(source.file_path);
       meta = await readExif(data);
       if (isHeic(source.mime_type)) {
         const raw = await decodeHeic(data); // already upright: libheif applies the rotation itself
@@ -136,7 +139,7 @@ export async function processMedia(source: Source, opts: { data?: Buffer; fallba
   const place = meta.latitude !== null && meta.longitude !== null ? await reverseGeocode(meta.latitude, meta.longitude).catch(() => null) : null;
   const takenAt = meta.takenAt || dateFromFileName(source.original_name) || opts.fallbackDate || null;
 
-  execute(
+  await execute(
     `UPDATE uploads SET
       thumbnail_path = COALESCE(?, thumbnail_path), preview_path = COALESCE(?, preview_path), display_path = ?,
       width = ?, height = ?, duration = ?, thumbhash = ?, phash = ?, animated = ?,

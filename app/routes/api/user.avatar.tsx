@@ -19,12 +19,12 @@ export async function action({ request }: { request: Request }) {
 
   // DELETE = remove avatar
   if (request.method === "DELETE") {
-    const settings = queryOne<any>("SELECT avatar_url FROM user_settings WHERE user_id = ?", [session.user.id]);
+    const settings = await queryOne<any>("SELECT avatar_url FROM user_settings WHERE user_id = ?", [session.user.id]);
     if (settings?.avatar_url) {
       const storage = await getStorage();
       try { await storage.delete(settings.avatar_url); } catch {}
     }
-    execute("UPDATE user_settings SET avatar_url = NULL, updated_at = ? WHERE user_id = ?", [new Date().toISOString(), session.user.id]);
+    await execute("UPDATE user_settings SET avatar_url = NULL, updated_at = ? WHERE user_id = ?", [new Date().toISOString(), session.user.id]);
     return Response.json({ ok: true });
   }
 
@@ -38,7 +38,7 @@ export async function action({ request }: { request: Request }) {
   if (file.size > MAX_AVATAR_SIZE) return Response.json({ error: "Avatar must be under 5MB" }, { status: 400 });
 
   // Delete old avatar if exists
-  const settings = queryOne<any>("SELECT avatar_url FROM user_settings WHERE user_id = ?", [session.user.id]);
+  const settings = await queryOne<any>("SELECT avatar_url FROM user_settings WHERE user_id = ?", [session.user.id]);
   if (settings?.avatar_url) {
     const storage = await getStorage();
     try { await storage.delete(settings.avatar_url); } catch {}
@@ -51,6 +51,6 @@ export async function action({ request }: { request: Request }) {
   const storage = await getStorage();
   await storage.save(filePath, buffer);
 
-  execute("UPDATE user_settings SET avatar_url = ?, updated_at = ? WHERE user_id = ?", [filePath, new Date().toISOString(), session.user.id]);
+  await execute("UPDATE user_settings SET avatar_url = ?, updated_at = ? WHERE user_id = ?", [filePath, new Date().toISOString(), session.user.id]);
   return Response.json({ ok: true, avatar_url: filePath });
 }

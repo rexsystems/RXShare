@@ -1,5 +1,6 @@
 import { getSession } from "~/.server/session";
 import { query } from "~/.server/db";
+import { inList } from "~/.server/db/dialect";
 import { zipResponse } from "~/.server/zip";
 import { idList } from "~/.server/api";
 import { rateLimit } from "~/.server/rate-limit";
@@ -18,15 +19,15 @@ export async function action({ request }: { request: Request }) {
 
   const session = await getSession(request);
   if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
-  if (!isFeatureEnabled("zip_download", isAdmin(session.user.id))) return Response.json({ error: "Feature disabled" }, { status: 403 });
+  if (!await isFeatureEnabled("zip_download", await isAdmin(session.user.id))) return Response.json({ error: "Feature disabled" }, { status: 403 });
 
   const ids = idList((await request.json()).ids);
   if (ids.length === 0) return Response.json({ error: "No files selected" }, { status: 400 });
 
   // Fetch uploads owned by this user
-  const uploads = query<any>(
-    "SELECT file_path, original_name FROM uploads WHERE user_id = ? AND deleted_at IS NULL AND id IN (SELECT value FROM json_each(?)) ORDER BY taken_at",
-    [session.user.id, JSON.stringify(ids)]
+  const uploads = await query<any>(
+    `SELECT file_path, original_name FROM uploads WHERE user_id = ? AND deleted_at IS NULL AND id IN ${inList(ids)} ORDER BY taken_at`,
+    [session.user.id, ...ids]
   );
   if (uploads.length === 0) return Response.json({ error: "No files found" }, { status: 404 });
 

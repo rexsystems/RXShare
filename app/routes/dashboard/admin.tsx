@@ -4,6 +4,7 @@ import { getSession } from "~/.server/session";
 import { isAdmin } from "~/.server/auth";
 import { query, queryOne } from "~/.server/db";
 import { formatFileSize, getAvatarUrl } from "~/lib/utils-format";
+import { formatLimit } from "~/lib/limits";
 import { cn } from "~/lib/utils";
 import { useToast } from "~/components/ui/use-toast";
 import { Icon } from "~/components/Icon";
@@ -14,10 +15,10 @@ import { getCsrfToken } from "~/lib/csrf";
 
 export async function loader({ request }: { request: Request }) {
   const session = await getSession(request);
-  if (!session || !isAdmin(session.user.id)) throw new Response(null, { status: 302, headers: { Location: "/dashboard" } });
-  const users = query<any>("SELECT u.id, u.email, u.username, u.created_at, u.last_sign_in_at, u.totp_enabled, us.disk_quota, us.disk_used, us.is_admin, us.is_active, us.max_upload_size, us.avatar_url, us.invite_quota, us.invites_used FROM users u LEFT JOIN user_settings us ON u.id = us.user_id ORDER BY u.created_at");
-  const allUploads = query<any>("SELECT id, user_id, file_size FROM uploads");
-  const systemSettings = queryOne<any>("SELECT * FROM system_settings LIMIT 1");
+  if (!session || !await isAdmin(session.user.id)) throw new Response(null, { status: 302, headers: { Location: "/dashboard" } });
+  const users = await query<any>("SELECT u.id, u.email, u.username, u.created_at, u.last_sign_in_at, u.totp_enabled, us.disk_quota, us.disk_used, us.is_admin, us.is_active, us.max_upload_size, us.avatar_url, us.invite_quota, us.invites_used FROM users u LEFT JOIN user_settings us ON u.id = us.user_id ORDER BY u.created_at");
+  const allUploads = await query<any>("SELECT id, user_id, file_size FROM uploads");
+  const systemSettings = await queryOne<any>("SELECT * FROM system_settings LIMIT 1");
   return { users, allUploads, systemSettings, currentUserId: session.user.id };
 }
 
@@ -118,8 +119,8 @@ function UsersTab({ users, allUploads, currentUserId, toast, revalidator }: any)
   const handleEditSave = async () => {
     if (!editUser) return;
     const updates: any = {};
-    if (editQuota) updates.disk_quota = parseInt(editQuota) * 1024 * 1024;
-    if (editMaxUpload) updates.max_upload_size = parseInt(editMaxUpload) * 1024 * 1024;
+    if (editQuota !== "") updates.disk_quota = parseInt(editQuota) * 1024 * 1024;
+    if (editMaxUpload !== "") updates.max_upload_size = parseInt(editMaxUpload) * 1024 * 1024;
     if (editInviteQuota !== "") updates.invite_quota = parseInt(editInviteQuota) || 0;
     const res = await fetch(`/api/admin/users/${editUser.id}`, { method: "PATCH", headers: { "Content-Type": "application/json", ...(getCsrfToken() ? { "X-CSRF-Token": getCsrfToken()! } : {}) }, body: JSON.stringify(updates) });
     if (res.ok) { setEditUser(null); revalidator.revalidate(); toast({ title: "User settings updated" }); }
@@ -210,7 +211,7 @@ function UsersTab({ users, allUploads, currentUserId, toast, revalidator }: any)
                     </div>
                   </td>
                   <td className="px-6 py-4">
-                    <div className="text-sm text-foreground">{formatFileSize(u.disk_used || 0)}</div>
+                    <div className="text-sm text-foreground">{formatFileSize(u.disk_used || 0)} <span className="text-muted-foreground">of {formatLimit(u.disk_quota ?? 0)}</span></div>
                     <div className="text-xs text-muted-foreground">{getUserUploadCount(u.id)} files</div>
                   </td>
                   <td className="px-6 py-4 text-right">
@@ -260,8 +261,8 @@ function UsersTab({ users, allUploads, currentUserId, toast, revalidator }: any)
             )}
           </DialogHeader>
           <div className="space-y-4">
-            <div className="space-y-2"><label htmlFor="ad-disk-quota-mb-1" className="text-sm font-medium text-muted-foreground">Disk Quota (MB)</label><input id="ad-disk-quota-mb-1" type="number" value={editQuota} onChange={(e) => setEditQuota(e.target.value)} className={inputCls} /></div>
-            <div className="space-y-2"><label htmlFor="ad-max-upload-size-mb-2" className="text-sm font-medium text-muted-foreground">Max Upload Size (MB)</label><input id="ad-max-upload-size-mb-2" type="number" value={editMaxUpload} onChange={(e) => setEditMaxUpload(e.target.value)} className={inputCls} /></div>
+            <div className="space-y-2"><label htmlFor="ad-disk-quota-mb-1" className="text-sm font-medium text-muted-foreground">Disk Quota (MB)</label><input id="ad-disk-quota-mb-1" type="number" value={editQuota} min="0" onChange={(e) => setEditQuota(e.target.value)} className={inputCls} /><p className="text-xs text-muted-foreground">{formatLimit((parseInt(editQuota) || 0) * 1024 * 1024)}. 0 = unlimited.</p></div>
+            <div className="space-y-2"><label htmlFor="ad-max-upload-size-mb-2" className="text-sm font-medium text-muted-foreground">Max Upload Size (MB)</label><input id="ad-max-upload-size-mb-2" type="number" value={editMaxUpload} min="0" onChange={(e) => setEditMaxUpload(e.target.value)} className={inputCls} /><p className="text-xs text-muted-foreground">{formatLimit((parseInt(editMaxUpload) || 0) * 1024 * 1024)}. 0 = unlimited.</p></div>
             {editUser?.id !== currentUserId && (
               <div className="space-y-2">
                 <label htmlFor="ad-invite-quota-3" className="text-sm font-medium text-muted-foreground">Invite Quota</label>
@@ -307,8 +308,8 @@ function SettingsTab({ systemSettings, toast, revalidator }: any) {
   const [allowReg, setAllowReg] = useState(systemSettings?.allow_registration !== 0);
   const [allowLogin, setAllowLogin] = useState(systemSettings?.allow_login !== 0);
   const [showPoweredBy, setShowPoweredBy] = useState(systemSettings?.show_powered_by !== 0);
-  const [defaultQuota, setDefaultQuota] = useState(String(Math.round((systemSettings?.default_quota || 1073741824) / 1024 / 1024)));
-  const [maxUpload, setMaxUpload] = useState(String(Math.round((systemSettings?.max_upload_size || 104857600) / 1024 / 1024)));
+  const [defaultQuota, setDefaultQuota] = useState(String(Math.round((systemSettings?.default_quota ?? 1073741824) / 1024 / 1024)));
+  const [maxUpload, setMaxUpload] = useState(String(Math.round((systemSettings?.max_upload_size ?? 104857600) / 1024 / 1024)));
   const [defaultInviteQuota, setDefaultInviteQuota] = useState(String(systemSettings?.default_invite_quota || 0));
   const [resendApiKey, setResendApiKey] = useState(systemSettings?.resend_api_key || "");
   const [emailFrom, setEmailFrom] = useState(systemSettings?.email_from || "");
@@ -319,7 +320,7 @@ function SettingsTab({ systemSettings, toast, revalidator }: any) {
       body: JSON.stringify({
         site_name: siteName, site_description: siteDesc, base_url: baseUrl || null,
         allow_registration: allowReg ? 1 : 0, allow_login: allowLogin ? 1 : 0,
-        default_quota: parseInt(defaultQuota) * 1024 * 1024, max_upload_size: parseInt(maxUpload) * 1024 * 1024,
+        default_quota: (parseInt(defaultQuota) || 0) * 1024 * 1024, max_upload_size: (parseInt(maxUpload) || 0) * 1024 * 1024,
         show_powered_by: showPoweredBy ? 1 : 0,
         default_invite_quota: parseInt(defaultInviteQuota) || 0,
         resend_api_key: resendApiKey || null,
@@ -352,8 +353,8 @@ function SettingsTab({ systemSettings, toast, revalidator }: any) {
           <Switch aria-label="Show the RXShare link on shared pages" checked={showPoweredBy} onCheckedChange={setShowPoweredBy} />
         </div>
         <div className="h-px bg-white/5" />
-        <div className="space-y-2"><label htmlFor="ad-default-quota-mb-10" className="text-sm font-medium text-muted-foreground">Default Quota (MB)</label><input id="ad-default-quota-mb-10" type="number" value={defaultQuota} onChange={(e) => setDefaultQuota(e.target.value)} className={inputCls} /><p className="text-xs text-muted-foreground">{formatFileSize(parseInt(defaultQuota || "0") * 1024 * 1024)}</p></div>
-        <div className="space-y-2"><label htmlFor="ad-max-upload-size-mb-11" className="text-sm font-medium text-muted-foreground">Max Upload Size (MB)</label><input id="ad-max-upload-size-mb-11" type="number" value={maxUpload} onChange={(e) => setMaxUpload(e.target.value)} className={inputCls} /><p className="text-xs text-muted-foreground">{formatFileSize(parseInt(maxUpload || "0") * 1024 * 1024)}</p></div>
+        <div className="space-y-2"><label htmlFor="ad-default-quota-mb-10" className="text-sm font-medium text-muted-foreground">Default Quota (MB)</label><input id="ad-default-quota-mb-10" type="number" value={defaultQuota} onChange={(e) => setDefaultQuota(e.target.value)} className={inputCls} /><p className="text-xs text-muted-foreground">{formatLimit((parseInt(defaultQuota) || 0) * 1024 * 1024)} for each new account. 0 = unlimited.</p></div>
+        <div className="space-y-2"><label htmlFor="ad-max-upload-size-mb-11" className="text-sm font-medium text-muted-foreground">Max Upload Size (MB)</label><input id="ad-max-upload-size-mb-11" type="number" value={maxUpload} onChange={(e) => setMaxUpload(e.target.value)} className={inputCls} /><p className="text-xs text-muted-foreground">{formatLimit((parseInt(maxUpload) || 0) * 1024 * 1024)} per file for each new account. 0 = unlimited.</p></div>
         <div className="space-y-2"><label htmlFor="ad-default-invite-quota-12" className="text-sm font-medium text-muted-foreground">Default Invite Quota</label><input id="ad-default-invite-quota-12" type="number" value={defaultInviteQuota} onChange={(e) => setDefaultInviteQuota(e.target.value)} className={inputCls} min="0" /><p className="text-xs text-muted-foreground">Invites given to new users on registration. 0 = none.</p></div>
         <div className="h-px bg-white/5" />
         <h4 className="text-sm font-semibold text-foreground flex items-center gap-2">Email (Resend)</h4>
@@ -1062,7 +1063,6 @@ function SecurityTab({ systemSettings, toast, revalidator }: any) {
   const [secretKey, setSecretKey] = useState(systemSettings?.captcha_secret_key || "");
   const [onLogin, setOnLogin] = useState(!!systemSettings?.captcha_on_login);
   const [onSignup, setOnSignup] = useState(!!systemSettings?.captcha_on_signup);
-  const [onUpload, setOnUpload] = useState(!!systemSettings?.captcha_on_upload);
 
   const providers = [
     { id: "none", label: "Disabled", icon: "block", desc: "No CAPTCHA verification" },
@@ -1091,7 +1091,6 @@ function SecurityTab({ systemSettings, toast, revalidator }: any) {
         captcha_secret_key: provider !== "none" ? secretKey.trim() : null,
         captcha_on_login: onLogin ? 1 : 0,
         captcha_on_signup: onSignup ? 1 : 0,
-        captcha_on_upload: onUpload ? 1 : 0,
       }),
     });
     if (res.ok) { revalidator.revalidate(); toast({ title: "Security settings saved!" }); }
@@ -1167,13 +1166,6 @@ function SecurityTab({ systemSettings, toast, revalidator }: any) {
                   <p className="text-xs text-muted-foreground">Prevent automated account creation</p>
                 </div>
                 <Switch aria-label="Require CAPTCHA on sign-up" checked={onSignup} onCheckedChange={setOnSignup} />
-              </div>
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm text-foreground">File Upload</p>
-                  <p className="text-xs text-muted-foreground">Block automated uploads (API tokens bypass this)</p>
-                </div>
-                <Switch aria-label="Require CAPTCHA on upload" checked={onUpload} onCheckedChange={setOnUpload} />
               </div>
             </div>
           </div>

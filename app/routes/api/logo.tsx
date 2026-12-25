@@ -28,7 +28,7 @@ export async function action({ request }: { request: Request }) {
   const session = await getSession(request);
   if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
-  const settings = queryOne<any>("SELECT is_admin FROM user_settings WHERE user_id = ?", [session.user.id]);
+  const settings = await queryOne<any>("SELECT is_admin FROM user_settings WHERE user_id = ?", [session.user.id]);
   if (!settings?.is_admin) return Response.json({ error: "Admin only" }, { status: 403 });
 
   const formData = await request.formData();

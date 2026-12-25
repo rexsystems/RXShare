@@ -29,10 +29,10 @@ async function parseSession(request: Request): Promise<{ user: User } | null> {
   if (!token || typeof token !== "string") return null;
   const decoded = verifyToken(token);
   if (!decoded) return null;
-  const user = getUserById(decoded.userId);
+  const user = await getUserById(decoded.userId);
   if (!user) return null;
   // Deactivated accounts must lose access immediately, not when their JWT expires
-  const settings = queryOne<{ is_active: number }>("SELECT is_active FROM user_settings WHERE user_id = ?", [user.id]);
+  const settings = await queryOne<{ is_active: number }>("SELECT is_active FROM user_settings WHERE user_id = ?", [user.id]);
   if (settings && settings.is_active === 0) return null;
   return { user };
 }

@@ -1,12 +1,12 @@
 import { queryOne, execute } from "~/.server/db";
 
 export async function loader({ params }: { params: { code: string } }) {
-  const link = queryOne<any>(
+  const link = await queryOne<any>(
     "SELECT sl.*, u.file_name FROM short_links sl LEFT JOIN uploads u ON sl.upload_id = u.id WHERE sl.code = ?",
     [params.code]
   );
   if (!link) throw new Response("Not Found", { status: 404 });
-  execute("UPDATE short_links SET clicks = clicks + 1 WHERE id = ?", [link.id]);
+  await execute("UPDATE short_links SET clicks = clicks + 1 WHERE id = ?", [link.id]);
   
   if (link.external_url) {
     // Re-validate external URL at redirect time to prevent open redirect attacks

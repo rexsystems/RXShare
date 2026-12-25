@@ -8,16 +8,16 @@ import { AudioPlayer } from "~/components/AudioPlayer";
 import { btnPrimary } from "~/components/form";
 
 export async function loader({ params, request }: { params: { username: string; fileName?: string }; request: Request }) {
-  let user = queryOne<any>("SELECT u.id, u.username FROM users u WHERE u.username = ?", [params.username]);
+  let user = await queryOne<any>("SELECT u.id, u.username FROM users u WHERE u.username = ?", [params.username]);
   if (!user) {
-    const byPath = queryOne<any>("SELECT u.id, u.username FROM users u JOIN user_settings us ON u.id = us.user_id WHERE us.custom_path = ?", [params.username]);
+    const byPath = await queryOne<any>("SELECT u.id, u.username FROM users u JOIN user_settings us ON u.id = us.user_id WHERE us.custom_path = ?", [params.username]);
     if (byPath) user = byPath;
   }
   if (!user) throw new Response("Not Found", { status: 404 });
-  const sys = queryOne<any>("SELECT primary_color, background_pattern FROM system_settings LIMIT 1");
+  const sys = await queryOne<any>("SELECT primary_color, background_pattern FROM system_settings LIMIT 1");
 
   if (params.fileName) {
-    const upload = queryOne<any>("SELECT * FROM uploads WHERE user_id = ? AND file_name = ?", [user.id, params.fileName]);
+    const upload = await queryOne<any>("SELECT * FROM uploads WHERE user_id = ? AND file_name = ?", [user.id, params.fileName]);
     const access = await checkAccess(upload, request);
     // The main viewer knows how to ask for a password
     if (!access.ok && access.reason === "password") throw new Response(null, { status: 302, headers: { Location: `/v/${upload.file_name}` } });
@@ -25,7 +25,7 @@ export async function loader({ params, request }: { params: { username: string; 
     return { type: "file" as const, upload: { ...publicFields(upload), webImage: isWebImage(upload.mime_type) }, user, backgroundPattern: sys?.background_pattern || "none" };
   }
 
-  const uploads = query<any>(`SELECT * FROM uploads WHERE user_id = ? AND ${PUBLICLY_LISTED} ORDER BY created_at DESC`, [user.id, new Date().toISOString()]).map(publicFields);
+  const uploads = (await query<any>(`SELECT * FROM uploads WHERE user_id = ? AND ${PUBLICLY_LISTED} ORDER BY created_at DESC`, [user.id, new Date().toISOString()])).map(publicFields);
   return { type: "list" as const, uploads, user, backgroundPattern: sys?.background_pattern || "none" };
 }
 

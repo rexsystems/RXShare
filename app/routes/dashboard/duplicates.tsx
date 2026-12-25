@@ -14,7 +14,7 @@ const PAGE = 30;
 
 export async function loader({ request }: { request: Request }) {
   const { user } = await requirePage(request);
-  const groups = getDuplicates(user.id);
+  const groups = await getDuplicates(user.id);
   const wasted = groups.reduce((n, g) => n + g.items.slice(1).reduce((m, i) => m + i.size, 0), 0);
   return { groups: groups.slice(0, PAGE), total: groups.length, wasted };
 }

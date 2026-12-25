@@ -15,3 +15,8 @@ export async function getStorage(): Promise<StorageAdapter> {
   }
   return storage;
 }
+
+/** The next call to getStorage() reads the settings again. Used when the setup wizard picks a storage. */
+export function resetStorage(): void {
+  storage = null;
+}

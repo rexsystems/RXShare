@@ -6,8 +6,8 @@ interface EmailOptions {
   html: string;
 }
 
-function getEmailConfig() {
-  const sys = queryOne<any>("SELECT resend_api_key, email_from, site_name FROM system_settings LIMIT 1");
+async function getEmailConfig() {
+  const sys = await queryOne<any>("SELECT resend_api_key, email_from, site_name FROM system_settings LIMIT 1");
   return {
     apiKey: sys?.resend_api_key || process.env.RESEND_API_KEY || "",
     from: sys?.email_from || process.env.EMAIL_FROM || "RXShare <noreply@resend.dev>",
@@ -15,13 +15,13 @@ function getEmailConfig() {
   };
 }
 
-export function isEmailConfigured(): boolean {
-  const { apiKey } = getEmailConfig();
+export async function isEmailConfigured(): Promise<boolean> {
+  const { apiKey } = await getEmailConfig();
   return !!apiKey;
 }
 
 export async function sendEmail({ to, subject, html }: EmailOptions): Promise<{ success: boolean; error?: string }> {
-  const { apiKey, from } = getEmailConfig();
+  const { apiKey, from } = await getEmailConfig();
   if (!apiKey) return { success: false, error: "Email not configured" };
 
   try {

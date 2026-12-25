@@ -16,7 +16,7 @@ export async function action({ request }: { request: Request }) {
   const limited = rateLimit("forgot-password", request, 3, 15 * 60 * 1000);
   if (limited) return limited;
 
-  if (!isEmailConfigured()) {
+  if (!await isEmailConfigured()) {
     return Response.json({ error: "Email is not configured on this instance" }, { status: 400 });
   }
 
@@ -26,23 +26,23 @@ export async function action({ request }: { request: Request }) {
   // Always return success to prevent email enumeration
   const successResponse = Response.json({ ok: true, message: "If an account with that email exists, a reset link has been sent." });
 
-  const user = queryOne<any>("SELECT id FROM users WHERE email = ?", [email.toLowerCase().trim()]);
+  const user = await queryOne<any>("SELECT id FROM users WHERE email = ?", [email.toLowerCase().trim()]);
   if (!user) return successResponse;
 
   // Invalidate old tokens
-  execute("UPDATE password_reset_tokens SET used = 1 WHERE user_id = ? AND used = 0", [user.id]);
+  await execute("UPDATE password_reset_tokens SET used = 1 WHERE user_id = ? AND used = 0", [user.id]);
 
   // Create token (64 char hex)
   const token = crypto.randomBytes(32).toString("hex");
   const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString(); // 1 hour
 
-  execute(
+  await execute(
     "INSERT INTO password_reset_tokens (id, user_id, token, expires_at) VALUES (?, ?, ?, ?)",
     [nanoid(), user.id, token, expiresAt]
   );
 
-  const baseUrl = getBaseUrl(request);
-  const sys = queryOne<any>("SELECT site_name FROM system_settings LIMIT 1");
+  const baseUrl = await getBaseUrl(request);
+  const sys = await queryOne<any>("SELECT site_name FROM system_settings LIMIT 1");
   const resetUrl = `${baseUrl}/auth/reset-password?token=${token}`;
 
   await sendEmail({

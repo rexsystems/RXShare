@@ -23,8 +23,8 @@ export async function loader({ request }: { request: Request }) {
   const type = params.get("type");
   if (type === "image" || type === "video") query.set("type", type);
   const addTo = params.get("addTo");
-  const album = addTo ? queryOne<{ id: string; name: string }>("SELECT id, name FROM albums WHERE id = ? AND user_id = ?", [addTo, user.id]) ?? null : null;
-  return { query: query.toString(), buckets: getBuckets(user.id, query), album };
+  const album = addTo ? await queryOne<{ id: string; name: string }>("SELECT id, name FROM albums WHERE id = ? AND user_id = ?", [addTo, user.id]) ?? null : null;
+  return { query: query.toString(), buckets: await getBuckets(user.id, query), album };
 }
 
 export const meta = () => [{ title: "Photos" }];

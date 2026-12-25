@@ -13,7 +13,7 @@ export async function requireUser(request: Request, feature?: string): Promise<{
   }
   const session = await getSession(request);
   if (!session) throw fail("Unauthorized", 401);
-  if (feature && !isFeatureEnabled(feature, isAdmin(session.user.id))) throw fail("Feature disabled", 403);
+  if (feature && !await isFeatureEnabled(feature, await isAdmin(session.user.id))) throw fail("Feature disabled", 403);
   return session.user;
 }
 
@@ -21,7 +21,7 @@ export async function requireUser(request: Request, feature?: string): Promise<{
 export async function requirePage(request: Request, feature = "photo_library") {
   const session = await getSession(request);
   if (!session) throw new Response(null, { status: 302, headers: { Location: "/auth/login" } });
-  const features = getFeatureFlagsMap(isAdmin(session.user.id));
+  const features = await getFeatureFlagsMap(await isAdmin(session.user.id));
   if (!features[feature]) throw new Response(null, { status: 302, headers: { Location: "/dashboard" } });
   return { user: session.user, features };
 }

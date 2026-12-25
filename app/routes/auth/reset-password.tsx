@@ -16,10 +16,10 @@ export async function loader({ request }: { request: Request }) {
   if (!token) throw new Response(null, { status: 302, headers: { Location: "/auth/login" } });
 
   // Validate token exists and not expired
-  const resetToken = queryOne<any>("SELECT id, expires_at FROM password_reset_tokens WHERE token = ? AND used = 0", [token]);
+  const resetToken = await queryOne<any>("SELECT id, expires_at FROM password_reset_tokens WHERE token = ? AND used = 0", [token]);
   const valid = resetToken && new Date(resetToken.expires_at) > new Date();
 
-  const settings = queryOne<any>("SELECT site_name, logo_url FROM system_settings LIMIT 1");
+  const settings = await queryOne<any>("SELECT site_name, logo_url FROM system_settings LIMIT 1");
   return { settings, token, valid: !!valid };
 }
 

@@ -14,7 +14,7 @@ import { cn } from "~/lib/utils";
 export async function loader({ request }: { request: Request }) {
   await requirePage(request);
   const { user } = await requirePage(request, "photo_map");
-  const rows = query<any>(
+  const rows = await query<any>(
     `SELECT u.id, u.latitude, u.longitude, u.city, u.country FROM uploads u
      WHERE u.user_id = ? AND u.latitude IS NOT NULL AND u.media_kind IS NOT NULL AND u.deleted_at IS NULL AND u.is_archived = 0 ORDER BY u.taken_at DESC`,
     [user.id]

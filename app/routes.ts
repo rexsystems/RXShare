@@ -39,6 +39,7 @@ export default [
   route("api/auth/totp/disable", "routes/api/auth.totp.disable.tsx"),
   route("api/auth/totp/verify", "routes/api/auth.totp.verify.tsx"),
   route("api/upload", "routes/api/upload.tsx"),
+  route("api/upload/session/:id?", "routes/api/upload.session.tsx"),
   route("api/uploads/:id", "routes/api/uploads.$id.tsx"),
   route("api/delete/:id", "routes/api/delete.$id.tsx"),
   route("api/trash", "routes/api/trash.tsx"),
@@ -78,6 +79,8 @@ export default [
   route("manifest.webmanifest", "routes/api/manifest.tsx"),
   route("api/app-icon/:size", "routes/api/app-icon.$size.tsx"),
   route("s/:code", "routes/s.$code.tsx"),
+  // WebDAV, for apps that back up a phone
+  route("dav/*", "routes/dav.tsx"),
   // Custom path catch-all (must be last)
   route(":customPath", "routes/custom-path.tsx"),
   route(":customPath/:fileName", "routes/custom-path.tsx", { id: "custom-path-file" }),

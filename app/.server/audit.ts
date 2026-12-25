@@ -9,12 +9,12 @@ export type AuditAction =
   | "invite.create" | "invite.use"
   | "webhook.create" | "webhook.delete" | "webhook.update";
 
-export function logAudit(
+export async function logAudit(
   action: AuditAction,
   opts: { userId?: string; targetType?: string; targetId?: string; details?: string; ip?: string } = {}
 ) {
   try {
-    execute(
+    await execute(
       "INSERT INTO audit_logs (id, user_id, action, target_type, target_id, details, ip_address) VALUES (?, ?, ?, ?, ?, ?, ?)",
       [nanoid(), opts.userId || null, action, opts.targetType || null, opts.targetId || null, opts.details || null, opts.ip || null]
     );

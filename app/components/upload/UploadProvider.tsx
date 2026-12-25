@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, CopyCheck, RotateCw, X } from "lucide-react";
-import { getCsrfToken } from "~/lib/csrf";
 import { batch } from "~/lib/library-api";
+import { withinLimit } from "~/lib/limits";
 import { countLabel } from "~/lib/photos";
+import { sendFile } from "~/lib/send-file";
 import { formatFileSize } from "~/lib/utils-format";
 
 export interface UploadTarget {
@@ -44,9 +45,6 @@ const MEDIA_EXT = /\.(jpe?g|png|webp|gif|avif|heic|heif|tiff?|bmp|svg|mp4|m4v|mo
 const isMedia = (f: File) => /^(image|video)\//.test(f.type) || MEDIA_EXT.test(f.name);
 
 const PARALLEL = 3;
-const LARGE = 64 * 1024 * 1024; // one of these at a time, since the server holds a file in memory while saving it
-
-const wallClock = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
 
 /** Files inside dropped folders too, however deep */
 async function filesFromDrop(items: DataTransferItemList): Promise<File[]> {
@@ -92,42 +90,26 @@ export function UploadProvider({ children, maxSize }: { children: ReactNode; max
   const publish = useCallback(() => setItems([...queue.current]), []);
   const bump = useCallback(() => { if (dirty.current) { dirty.current = false; setFinished((n) => n + 1); } }, []);
 
-  const send = useCallback((item: Item) => new Promise<void>((resolve) => {
-    const xhr = new XMLHttpRequest();
-    const settle = (state: Item["state"], error?: string) => { item.state = state; item.error = error; publish(); resolve(); };
+  const send = useCallback(async (item: Item) => {
     let shown = 0;
-    xhr.upload.addEventListener("progress", (e) => {
-      if (!e.lengthComputable) return;
-      item.progress = e.loaded / e.total;
-      item.state = e.loaded === e.total ? "processing" : "sending";
+    const onProgress = (bytes: number) => {
+      item.progress = item.file.size ? bytes / item.file.size : 1;
+      item.state = bytes >= item.file.size ? "processing" : "sending";
       if (Date.now() - shown > 100 || item.progress === 1) { shown = Date.now(); publish(); }
-    });
-    xhr.addEventListener("load", async () => {
-      let body: any = null;
-      try { body = JSON.parse(xhr.responseText); } catch {}
-      const id = body?.id ?? body?.existingId;
-      if (item.target.album && id) await batch("add_to_album", [id], { albumId: item.target.album.id }).catch(() => {});
-      if (xhr.status === 409 || body?.reused) { if (item.target.album) dirty.current = true; return settle("duplicate"); }
-      if (xhr.status >= 200 && xhr.status < 300) { dirty.current = true; return settle("done"); }
-      settle("failed", body?.error || (xhr.status === 413 ? "Too large for the server or its proxy" : "Upload failed"));
-    });
-    xhr.addEventListener("error", () => settle("failed", "Connection lost"));
-    const form = new FormData();
-    if (item.target.media) form.append("visibility", "private");
-    form.append("modified", wallClock(item.file.lastModified || Date.now()));
-    form.append("file", item.file);
-    xhr.open("POST", "/api/upload");
-    const csrf = getCsrfToken();
-    if (csrf) xhr.setRequestHeader("X-CSRF-Token", csrf);
-    xhr.send(form);
-  }), [publish]);
+    };
+    const { id, duplicate, error } = await sendFile(item.file, { private: item.target.media }, onProgress);
+    if (item.target.album && id) await batch("add_to_album", [id], { albumId: item.target.album.id }).catch(() => {});
+    if (id && (!duplicate || item.target.album)) dirty.current = true;
+    item.state = error ? "failed" : duplicate ? "duplicate" : "done";
+    item.error = error;
+    publish();
+  }, [publish]);
 
   const pump = useCallback(() => {
     for (;;) {
-      const busy = [...active.current];
-      if (busy.length >= PARALLEL || busy.some((i) => i.file.size > LARGE)) return;
+      if (active.current.size >= PARALLEL) return;
       const next = queue.current.find((i) => i.state === "waiting" && !active.current.has(i));
-      if (!next || (next.file.size > LARGE && busy.length > 0)) return;
+      if (!next) return;
       active.current.add(next);
       next.state = "sending";
       publish();
@@ -145,7 +127,7 @@ export function UploadProvider({ children, maxSize }: { children: ReactNode; max
     const destination = to ?? targetRef.current;
     if (!queue.current.some((i) => i.state === "waiting" || i.state === "sending" || i.state === "processing")) queue.current = [];
     for (const file of files) {
-      const error = file.size > maxSize ? `Larger than your ${formatFileSize(maxSize)} limit`
+      const error = !withinLimit(file.size, maxSize) ? `Larger than your ${formatFileSize(maxSize)} limit`
         : destination.media && !isMedia(file) ? "Not a photo or video. Upload it in Files" : undefined;
       queue.current.push({ key: nextKey.current++, file, target: destination, state: error ? "failed" : "waiting", progress: 0, error });
     }
@@ -155,7 +137,7 @@ export function UploadProvider({ children, maxSize }: { children: ReactNode; max
   }, [maxSize, publish, pump]);
 
   // Too large or the wrong type will not change on a second try
-  const canRetry = (i: Item) => i.state === "failed" && i.file.size <= maxSize && !(i.target.media && !isMedia(i.file));
+  const canRetry = (i: Item) => i.state === "failed" && withinLimit(i.file.size, maxSize) && !(i.target.media && !isMedia(i.file));
   const retry = () => {
     for (const i of queue.current) if (canRetry(i)) { i.state = "waiting"; i.progress = 0; i.error = undefined; }
     publish();
@@ -201,7 +183,21 @@ export function UploadProvider({ children, maxSize }: { children: ReactNode; max
     if (!running) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    // Phones pause the page when the screen goes dark, so keep it on for a long import
+    let lock: { release(): Promise<void> } | null = null;
+    let over = false;
+    const stayAwake = () => {
+      if (document.visibilityState !== "visible") return;
+      navigator.wakeLock?.request("screen").then((l) => { if (over) void l.release(); else lock = l; }).catch(() => {});
+    };
+    stayAwake();
+    document.addEventListener("visibilitychange", stayAwake); // the browser drops the lock when the tab is hidden
+    return () => {
+      over = true;
+      window.removeEventListener("beforeunload", warn);
+      document.removeEventListener("visibilitychange", stayAwake);
+      void lock?.release();
+    };
   }, [running]);
 
   const value = useMemo(() => ({ add, setTarget, finished }), [add, finished]);
@@ -227,7 +223,7 @@ export function UploadProvider({ children, maxSize }: { children: ReactNode; max
         <section aria-label="Uploads" className="fixed bottom-20 right-3 z-40 w-[min(360px,calc(100vw-24px))] overflow-hidden rounded-lg border border-border bg-card shadow-xl lg:bottom-5 lg:right-5">
           <div className="flex items-center gap-1 py-1 pl-4 pr-1">
             <p role="status" className="min-w-0 flex-1 truncate text-sm font-medium">
-              {running ? `Uploading ${done + duplicates + failures + 1} of ${items.length}` : done ? `Uploaded ${countLabel(done, "file")}` : failures ? `${countLabel(failures, "file")} not uploaded` : "Nothing new to upload"}
+              {running ? `Uploading ${done + duplicates + failures + 1} of ${items.length}` : done ? `Uploaded ${countLabel(done, "file")}${failures ? `, ${failures} not uploaded` : ""}` : failures ? `${countLabel(failures, "file")} not uploaded` : "Nothing new to upload"}
             </p>
             {listed.length > 0 && (
               <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={open ? "Hide upload list" : "Show upload list"} className="flex size-10 items-center justify-center rounded-md hover:bg-white/10">

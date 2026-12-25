@@ -1,11 +1,13 @@
+import crypto from "crypto";
 import { query, queryOne } from "~/.server/db";
-import { foldText } from "~/.server/db/sqlite";
+import { likeFold, likeTerm } from "~/.server/db/dialect";
 import { isWebImage } from "~/.server/media/mime";
 import type { AlbumSummary, Asset, AssetDetails, Bucket, ShareSummary } from "~/lib/photos";
 
 export const ASSET_COLUMNS = "u.id, u.original_name, u.media_kind, u.width, u.height, u.taken_at, u.thumbnail_path, u.display_path, u.thumbhash, u.duration, u.is_favorite, u.mime_type, u.city";
 
-const RATIO = "CASE WHEN u.width > 0 AND u.height > 0 THEN MIN(MAX(u.width * 1.0 / u.height, 0.45), 3.2) ELSE 1 END";
+const SHAPE = "u.width * 1.0 / u.height";
+const RATIO = `CASE WHEN u.width > 0 AND u.height > 0 THEN CASE WHEN ${SHAPE} < 0.45 THEN 0.45 WHEN ${SHAPE} > 3.2 THEN 3.2 ELSE ${SHAPE} END ELSE 1 END`;
 
 export function toAsset(r: any): Asset {
   return {
@@ -35,7 +37,6 @@ export function toDetails(r: any, albums: { id: string; name: string }[]): Asset
   };
 }
 
-const likeTerm = (s: string) => `%${foldText(s)!.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
 /**
@@ -66,9 +67,9 @@ export function libraryWhere(userId: string, params: URLSearchParams): { from: s
   const q = (params.get("q") || "").trim().toLowerCase().slice(0, 200);
   for (const word of q.split(/\s+/).filter(Boolean).slice(0, 8)) {
     const like = likeTerm(word);
-    const any = ["original_name", "description", "city", "country", "camera"].map((c) => `fold(u.${c}) LIKE ? ESCAPE '\\'`);
+    const any = ["original_name", "description", "city", "country", "camera"].map((c) => likeFold(`u.${c}`));
     const values: any[] = [like, like, like, like, like];
-    any.push("EXISTS (SELECT 1 FROM album_uploads xa JOIN albums a ON a.id = xa.album_id WHERE xa.upload_id = u.id AND fold(a.name) LIKE ? ESCAPE '\\')");
+    any.push(`EXISTS (SELECT 1 FROM album_uploads xa JOIN albums a ON a.id = xa.album_id WHERE xa.upload_id = u.id AND ${likeFold("a.name")})`);
     values.push(like);
     const month = word.length >= 3 ? MONTHS.findIndex((m) => m.startsWith(word)) : -1;
     if (month >= 0) { any.push("SUBSTR(u.taken_at, 6, 2) = ?"); values.push(String(month + 1).padStart(2, "0")); }
@@ -79,67 +80,69 @@ export function libraryWhere(userId: string, params: URLSearchParams): { from: s
   return { from, where: cond.join(" AND "), args };
 }
 
-export function getBuckets(userId: string, params: URLSearchParams): Bucket[] {
+export async function getBuckets(userId: string, params: URLSearchParams): Promise<Bucket[]> {
   const { from, where, args } = libraryWhere(userId, params);
-  return query<Bucket>(
+  return await query<Bucket>(
     `SELECT SUBSTR(u.taken_at, 1, 7) AS month, COUNT(*) AS count, ROUND(SUM(${RATIO}), 2) AS ratios, COUNT(DISTINCT SUBSTR(u.taken_at, 1, 10)) AS days
      FROM ${from} WHERE ${where} GROUP BY 1 ORDER BY 1 DESC`,
     args
   );
 }
 
-export function getBucketAssets(userId: string, params: URLSearchParams, month: string): Asset[] {
+export async function getBucketAssets(userId: string, params: URLSearchParams, month: string): Promise<Asset[]> {
   const { from, where, args } = libraryWhere(userId, params);
-  return query(
+  return (await query(
     `SELECT ${ASSET_COLUMNS} FROM ${from} WHERE ${where} AND u.taken_at >= ? AND u.taken_at < ? ORDER BY u.taken_at DESC, u.id`,
     [...args, month, `${month}~`] // "~" sorts after every digit and dash, so this is a prefix match the index can use
-  ).map(toAsset);
+  )).map(toAsset);
 }
 
-export function getAlbums(userId: string): AlbumSummary[] {
-  return query<any>(
+export async function getAlbums(userId: string): Promise<AlbumSummary[]> {
+  const rows = await query<any>(
     `SELECT a.id, a.name, a.description, a.cover_id, COUNT(u.id) AS count, MIN(u.taken_at) AS first, MAX(u.taken_at) AS last,
        EXISTS (SELECT 1 FROM share_links s WHERE s.album_id = a.id AND (s.expires_at IS NULL OR s.expires_at > ?)) AS shared
      FROM albums a LEFT JOIN album_uploads au ON au.album_id = a.id LEFT JOIN uploads u ON u.id = au.upload_id AND u.deleted_at IS NULL
      WHERE a.user_id = ? GROUP BY a.id ORDER BY COALESCE(MAX(u.taken_at), a.created_at) DESC`,
     [new Date().toISOString(), userId]
-  ).map((a) => {
-    const cover = albumCover(a.id, a.cover_id);
+  );
+  return Promise.all(rows.map(async (a) => {
+    const cover = await albumCover(a.id, a.cover_id);
     return { id: a.id, name: a.name, description: a.description, count: a.count, coverId: cover?.id ?? null, coverHash: cover?.thumbhash ?? null, from: a.first, to: a.last, shared: !!a.shared };
-  });
+  }));
 }
 
 /** The chosen cover while it is still in the album, otherwise the newest photo with a thumbnail */
-export function albumCover(albumId: string, chosen: string | null): { id: string; thumbhash: string | null } | undefined {
-  return queryOne(
+export async function albumCover(albumId: string, chosen: string | null): Promise<{ id: string; thumbhash: string | null } | undefined> {
+  return await queryOne(
     `SELECT u.id, u.thumbhash FROM album_uploads au JOIN uploads u ON u.id = au.upload_id
      WHERE au.album_id = ? AND u.deleted_at IS NULL AND u.thumbnail_path IS NOT NULL ORDER BY u.id = ? DESC, u.taken_at DESC LIMIT 1`,
     [albumId, chosen]
   );
 }
 
-export function getShares(userId: string): ShareSummary[] {
-  return query<any>(
+export async function getShares(userId: string): Promise<ShareSummary[]> {
+  const rows = await query<any>(
     `SELECT s.*, a.name AS album_name, a.cover_id,
        CASE WHEN s.album_id IS NULL
          THEN (SELECT COUNT(*) FROM share_link_uploads su JOIN uploads u ON u.id = su.upload_id WHERE su.share_link_id = s.id AND u.deleted_at IS NULL)
          ELSE (SELECT COUNT(*) FROM album_uploads au JOIN uploads u ON u.id = au.upload_id WHERE au.album_id = s.album_id AND u.deleted_at IS NULL) END AS count
      FROM share_links s LEFT JOIN albums a ON a.id = s.album_id WHERE s.user_id = ? ORDER BY s.created_at DESC`,
     [userId]
-  ).map((s) => {
+  );
+  return Promise.all(rows.map(async (s) => {
     const cover = s.album_id
-      ? albumCover(s.album_id, s.cover_id)
-      : queryOne<any>("SELECT u.id FROM share_link_uploads su JOIN uploads u ON u.id = su.upload_id WHERE su.share_link_id = ? AND u.deleted_at IS NULL AND u.thumbnail_path IS NOT NULL ORDER BY u.taken_at DESC LIMIT 1", [s.id]);
+      ? await albumCover(s.album_id, s.cover_id)
+      : await queryOne<any>("SELECT u.id FROM share_link_uploads su JOIN uploads u ON u.id = su.upload_id WHERE su.share_link_id = ? AND u.deleted_at IS NULL AND u.thumbnail_path IS NOT NULL ORDER BY u.taken_at DESC LIMIT 1", [s.id]);
     return {
       id: s.id, code: s.code, title: s.album_name || s.title || "Selected photos", albumId: s.album_id, count: s.count, coverId: cover?.id ?? null,
       hasPassword: !!s.password_hash, expiresAt: s.expires_at, allowDownload: !!s.allow_download, views: s.views, createdAt: s.created_at,
     };
-  });
+  }));
 }
 
 /** "On this day": the same calendar day in earlier years, newest year first */
-export function getMemories(userId: string, day: string): { year: number; assets: Asset[] }[] {
-  const rows = query<any>(
+export async function getMemories(userId: string, day: string): Promise<{ year: number; assets: Asset[] }[]> {
+  const rows = await query<any>(
     `SELECT ${ASSET_COLUMNS} FROM uploads u
      WHERE u.user_id = ? AND u.media_kind IS NOT NULL AND u.thumbnail_path IS NOT NULL AND u.deleted_at IS NULL AND u.is_archived = 0
        AND SUBSTR(u.taken_at, 6, 5) = ? AND u.taken_at < ? ORDER BY u.taken_at`,
@@ -154,6 +157,9 @@ export function getMemories(userId: string, day: string): { year: number; assets
   return [...years].sort((a, b) => b[0] - a[0]).map(([year, assets]) => ({ year, assets }));
 }
 
+/** Names a group of look-alikes by its members, so "keep all" is forgotten once the group changes */
+export const duplicateKey = (ids: string[]) => crypto.createHash("sha1").update([...ids].sort().join(",")).digest("hex");
+
 export interface DuplicateItem extends Asset { size: number; width: number | null; height: number | null }
 export interface DuplicateGroup { key: string; items: DuplicateItem[] }
 
@@ -164,8 +170,8 @@ const popcount = (n: number) => { n -= (n >>> 1) & 0x55555555; n = (n & 0x333333
  * copies stay within that; different photos are usually 13 or more apart. With at most 6 bits changed, at least one of
  * the eight bytes is untouched, so only photos that share a byte in the same position need comparing.
  */
-export function getDuplicates(userId: string): DuplicateGroup[] {
-  const rows = query<any>(
+export async function getDuplicates(userId: string): Promise<DuplicateGroup[]> {
+  const rows = await query<any>(
     `SELECT ${ASSET_COLUMNS}, u.phash, u.file_size FROM uploads u
      WHERE u.user_id = ? AND u.phash IS NOT NULL AND u.deleted_at IS NULL ORDER BY u.taken_at DESC, u.id`,
     [userId]
@@ -196,11 +202,11 @@ export function getDuplicates(userId: string): DuplicateGroup[] {
     if (!groups.has(root)) groups.set(root, []);
     groups.get(root)!.push(r);
   });
-  const kept = new Set(query<any>("SELECT group_key FROM kept_duplicates WHERE user_id = ?", [userId]).map((k) => k.group_key));
+  const kept = new Set((await query<any>("SELECT group_key FROM kept_duplicates WHERE user_id = ?", [userId])).map((k) => k.group_key));
   return [...groups.values()]
     .filter((g) => g.length > 1)
     .map((g) => ({
-      key: g.map((r) => r.id).sort().join(","),
+      key: duplicateKey(g.map((r) => r.id)),
       // Best first: most pixels, then the least compressed file
       items: g
         .map((r) => ({ ...toAsset(r), size: r.file_size, width: r.width, height: r.height }))

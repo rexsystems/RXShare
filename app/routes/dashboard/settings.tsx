@@ -6,20 +6,22 @@ import { formatRelativeDate, generateToken, getAvatarUrl } from "~/lib/utils-for
 import { useToast } from "~/components/ui/use-toast";
 import { Switch } from "~/components/ui/switch";
 import { Icon } from "~/components/Icon";
+import { PhoneBackup } from "~/components/PhoneBackup";
 import { getCsrfToken } from "~/lib/csrf";
 
 export async function loader({ request }: { request: Request }) {
   const session = await getSession(request);
   if (!session) throw new Response(null, { status: 302, headers: { Location: "/auth/login" } });
-  const settings = queryOne<any>("SELECT * FROM user_settings WHERE user_id = ?", [session.user.id]);
-  const tokens = query<any>("SELECT id, name, created_at, last_used_at FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC", [session.user.id]);
-  const user = queryOne<any>("SELECT totp_enabled FROM users WHERE id = ?", [session.user.id]);
-  const sys = queryOne<any>("SELECT user_controlled_layout FROM system_settings LIMIT 1");
-  return { settings, tokens, totp_enabled: user?.totp_enabled === 1, userControlledLayout: sys?.user_controlled_layout === 1, inviteQuota: settings?.invite_quota || 0, invitesUsed: settings?.invites_used || 0 };
+  const settings = await queryOne<any>("SELECT * FROM user_settings WHERE user_id = ?", [session.user.id]);
+  const tokens = await query<any>("SELECT id, name, scope, created_at, last_used_at FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC", [session.user.id]);
+  const user = await queryOne<any>("SELECT totp_enabled FROM users WHERE id = ?", [session.user.id]);
+  const sys = await queryOne<any>("SELECT user_controlled_layout FROM system_settings LIMIT 1");
+  const backedUp = await queryOne<any>("SELECT COUNT(*) as n FROM backup_files WHERE user_id = ? AND is_folder = 0", [session.user.id]);
+  return { settings, backedUp: Number(backedUp?.n ?? 0), tokens: tokens.filter((t) => t.scope !== "backup"), backupTokens: tokens.filter((t) => t.scope === "backup"), totp_enabled: user?.totp_enabled === 1, userControlledLayout: sys?.user_controlled_layout === 1, inviteQuota: settings?.invite_quota || 0, invitesUsed: settings?.invites_used || 0 };
 }
 
 export default function SettingsPage() {
-  const { settings, tokens, totp_enabled, userControlledLayout, inviteQuota, invitesUsed } = useLoaderData<typeof loader>();
+  const { settings, tokens, backupTokens, backedUp, totp_enabled, userControlledLayout, inviteQuota, invitesUsed } = useLoaderData<typeof loader>();
   const { user, systemSettings } = useOutletContext<any>();
   const { toast } = useToast();
   const revalidator = useRevalidator();
@@ -461,6 +463,8 @@ export default function SettingsPage() {
           )}
         </section>
       )}
+
+      <PhoneBackup username={user?.username || user?.email || ""} devices={backupTokens} files={backedUp} />
 
       {/* API Tokens */}
       <section className="bg-card border border-border rounded-lg p-8 space-y-6">

@@ -7,7 +7,7 @@ import { signCookieValue } from "~/.server/file-password";
 
 export async function action({ request }: { request: Request }) {
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
-  if (!isFeatureEnabled("password_protection")) return Response.json({ error: "Feature disabled" }, { status: 403 });
+  if (!await isFeatureEnabled("password_protection")) return Response.json({ error: "Feature disabled" }, { status: 403 });
 
   // Stricter rate limit: 5 attempts per 5 minutes per IP to prevent brute force
   const limited = rateLimit("verify-password", request, 5, 5 * 60 * 1000);
@@ -16,7 +16,7 @@ export async function action({ request }: { request: Request }) {
   const { fileName, password } = await request.json();
   if (!fileName || !password) return Response.json({ error: "Missing fields" }, { status: 400 });
 
-  const upload = queryOne<any>("SELECT id, password_hash FROM uploads WHERE file_name = ?", [fileName]);
+  const upload = await queryOne<any>("SELECT id, password_hash FROM uploads WHERE file_name = ?", [fileName]);
   if (!upload || !upload.password_hash) return Response.json({ error: "Not found" }, { status: 404 });
 
   const valid = await bcrypt.compare(password, upload.password_hash);

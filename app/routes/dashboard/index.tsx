@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect } from "react";
 import { useLoaderData, useRevalidator, useSearchParams } from "react-router";
 import { getSession } from "~/.server/session";
 import { query, queryOne } from "~/.server/db";
+import { likeFold, likeTerm } from "~/.server/db/dialect";
 import { formatFileSize, formatRelativeDate, getMimeCategory } from "~/lib/utils-format";
 import { cn } from "~/lib/utils";
 import { useToast } from "~/components/ui/use-toast";
@@ -40,9 +41,8 @@ export async function loader({ request }: { request: Request }) {
   const args: any[] = [userId];
   const q = (params.get("q") || "").trim().slice(0, 200);
   if (q) {
-    const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    where.push("(original_name LIKE ? ESCAPE '\\' OR file_name LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\')");
-    args.push(like, like, like);
+    where.push(`(${["original_name", "file_name", "description"].map(likeFold).join(" OR ")})`);
+    args.push(likeTerm(q), likeTerm(q), likeTerm(q));
   }
   const type = params.get("type") || "";
   if (Object.hasOwn(TYPE_SQL, type)) where.push(TYPE_SQL[type]);
@@ -51,10 +51,10 @@ export async function loader({ request }: { request: Request }) {
   const folder = params.get("folder");
   if (folder) { where.push("folder_id = ?"); args.push(folder); }
 
-  const matching = queryOne<{ n: number }>(`SELECT COUNT(*) AS n FROM uploads WHERE ${where.join(" AND ")}`, args)!.n;
+  const matching = (await queryOne<{ n: number }>(`SELECT COUNT(*) AS n FROM uploads WHERE ${where.join(" AND ")}`, args))!.n;
   const totalPages = Math.max(1, Math.ceil(matching / PER_PAGE));
   const page = Math.min(Math.max(1, Number.parseInt(params.get("page") || "1", 10) || 1), totalPages);
-  const uploads = query<any>(
+  const uploads = await query<any>(
     `SELECT id, file_name, original_name, mime_type, file_size, file_path, is_public, views, downloads, created_at, expires_at, folder_id, description, duration,
        thumbnail_path IS NOT NULL AS has_thumb, password_hash IS NOT NULL AS has_password
      FROM uploads WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id LIMIT ? OFFSET ?`,
@@ -63,12 +63,12 @@ export async function loader({ request }: { request: Request }) {
 
   return {
     uploads, matching, page, totalPages,
-    totals: queryOne<any>("SELECT COUNT(*) AS files, COALESCE(SUM(views), 0) AS views, COALESCE(SUM(downloads), 0) AS downloads FROM uploads WHERE user_id = ? AND deleted_at IS NULL", [userId]),
-    used: recountUsage(userId), // self-heals any drift in the stored counter
-    folders: query<any>("SELECT f.id, f.name, (SELECT COUNT(*) FROM uploads u WHERE u.folder_id = f.id AND u.deleted_at IS NULL) AS count FROM folders f WHERE f.user_id = ? ORDER BY f.created_at DESC", [userId]),
-    settings: queryOne<any>("SELECT disk_quota, max_upload_size, custom_path FROM user_settings WHERE user_id = ?", [userId]),
-    systemSettings: queryOne<any>("SELECT base_url FROM system_settings LIMIT 1"),
-    featureFlags: getFeatureFlagsMap(isAdmin(userId)),
+    totals: await queryOne<any>("SELECT COUNT(*) AS files, COALESCE(SUM(views), 0) AS views, COALESCE(SUM(downloads), 0) AS downloads FROM uploads WHERE user_id = ? AND deleted_at IS NULL", [userId]),
+    used: await recountUsage(userId), // self-heals any drift in the stored counter
+    folders: await query<any>("SELECT f.id, f.name, (SELECT COUNT(*) FROM uploads u WHERE u.folder_id = f.id AND u.deleted_at IS NULL) AS count FROM folders f WHERE f.user_id = ? ORDER BY f.created_at DESC", [userId]),
+    settings: await queryOne<any>("SELECT disk_quota, max_upload_size, custom_path FROM user_settings WHERE user_id = ?", [userId]),
+    systemSettings: await queryOne<any>("SELECT base_url FROM system_settings LIMIT 1"),
+    featureFlags: await getFeatureFlagsMap(await isAdmin(userId)),
   };
 }
 
@@ -153,8 +153,8 @@ export default function UploadsPage() {
     finally { setWorking(false); }
   };
 
-  const quota = settings?.disk_quota || 1073741824;
-  const usagePercent = Math.min((used / quota) * 100, 100);
+  const quota = settings?.disk_quota ?? 1073741824;
+  const usagePercent = quota ? Math.min((used / quota) * 100, 100) : 0;
 
   const copyLink = (fileName: string) => {
     const base = systemSettings?.base_url || window.location.origin;
@@ -307,7 +307,7 @@ export default function UploadsPage() {
         <div className="w-full sm:w-72">
           <div className="flex justify-between text-sm">
             <span className="text-muted-foreground">Storage</span>
-            <span>{formatFileSize(used)} of {formatFileSize(quota)}</span>
+            <span>{formatFileSize(used)}{quota > 0 && ` of ${formatFileSize(quota)}`}</span>
           </div>
           <div
             role="progressbar" aria-label="Storage used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(usagePercent)}
@@ -320,7 +320,7 @@ export default function UploadsPage() {
 
       <div className="flex flex-col items-start justify-between gap-3 rounded-lg border border-dashed border-[var(--control-border)] p-4 sm:flex-row sm:items-center">
         <p className="text-sm text-muted-foreground">
-          Drop files or folders anywhere on this page, paste an image, or choose files. Up to {formatFileSize(settings?.max_upload_size || 104857600)} each.
+          Drop files or folders anywhere on this page, paste an image, or choose files.{settings?.max_upload_size > 0 && ` Up to ${formatFileSize(settings.max_upload_size)} each.`}
         </p>
         <UploadButton target={TARGET} label="Choose files" className="shrink-0" />
       </div>

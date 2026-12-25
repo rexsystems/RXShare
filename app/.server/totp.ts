@@ -104,8 +104,8 @@ export function verifyTotpToken(secret: string, token: string): boolean {
 /**
  * Verify a backup code and mark it as used
  */
-export function verifyBackupCode(userId: string, code: string): boolean {
-  const user = queryOne<any>("SELECT backup_codes FROM users WHERE id = ?", [userId]);
+export async function verifyBackupCode(userId: string, code: string): Promise<boolean> {
+  const user = await queryOne<any>("SELECT backup_codes FROM users WHERE id = ?", [userId]);
   if (!user?.backup_codes) return false;
 
   const codes = JSON.parse(user.backup_codes) as string[];
@@ -115,16 +115,16 @@ export function verifyBackupCode(userId: string, code: string): boolean {
 
   // Remove used code
   codes.splice(index, 1);
-  execute("UPDATE users SET backup_codes = ? WHERE id = ?", [JSON.stringify(codes), userId]);
-  
-  return true;
+  // Only if nobody used a code in the meantime, so the same one cannot open two sessions
+  const { changes } = await execute("UPDATE users SET backup_codes = ? WHERE id = ? AND backup_codes = ?", [JSON.stringify(codes), userId, user.backup_codes]);
+  return changes === 1;
 }
 
 /**
  * Enable 2FA for a user
  */
-export function enableTotp(userId: string, secret: string, backupCodes: string[]): void {
-  execute(
+export async function enableTotp(userId: string, secret: string, backupCodes: string[]): Promise<void> {
+  await execute(
     "UPDATE users SET totp_secret = ?, totp_enabled = 1, backup_codes = ? WHERE id = ?",
     [secret, JSON.stringify(backupCodes), userId]
   );
@@ -133,8 +133,8 @@ export function enableTotp(userId: string, secret: string, backupCodes: string[]
 /**
  * Disable 2FA for a user
  */
-export function disableTotp(userId: string): void {
-  execute(
+export async function disableTotp(userId: string): Promise<void> {
+  await execute(
     "UPDATE users SET totp_secret = NULL, totp_enabled = 0, backup_codes = NULL WHERE id = ?",
     [userId]
   );
@@ -143,15 +143,15 @@ export function disableTotp(userId: string): void {
 /**
  * Check if user has 2FA enabled
  */
-export function isTotpEnabled(userId: string): boolean {
-  const user = queryOne<any>("SELECT totp_enabled FROM users WHERE id = ?", [userId]);
+export async function isTotpEnabled(userId: string): Promise<boolean> {
+  const user = await queryOne<any>("SELECT totp_enabled FROM users WHERE id = ?", [userId]);
   return user?.totp_enabled === 1;
 }
 
 /**
  * Get user's TOTP secret
  */
-export function getTotpSecret(userId: string): string | null {
-  const user = queryOne<any>("SELECT totp_secret FROM users WHERE id = ?", [userId]);
+export async function getTotpSecret(userId: string): Promise<string | null> {
+  const user = await queryOne<any>("SELECT totp_secret FROM users WHERE id = ?", [userId]);
   return user?.totp_secret || null;
 }

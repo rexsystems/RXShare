@@ -11,7 +11,7 @@ import { query } from "~/.server/db";
 export async function loader({ request }: { request: Request }) {
   const session = await getSession(request);
   if (!session) throw new Response(null, { status: 302, headers: { Location: "/auth/login" } });
-  const links = query<any>(
+  const links = await query<any>(
     `SELECT sl.*, u.original_name, u.file_name 
      FROM short_links sl 
      LEFT JOIN uploads u ON sl.upload_id = u.id 
@@ -19,8 +19,8 @@ export async function loader({ request }: { request: Request }) {
      ORDER BY sl.created_at DESC`,
     [session.user.id]
   );
-  const uploads = query<any>("SELECT id, original_name, file_name FROM uploads WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC", [session.user.id]);
-  const systemSettings = query<any>("SELECT base_url FROM system_settings LIMIT 1")[0];
+  const uploads = await query<any>("SELECT id, original_name, file_name FROM uploads WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC", [session.user.id]);
+  const systemSettings = (await query<any>("SELECT base_url FROM system_settings LIMIT 1"))[0];
   return { links, uploads, systemSettings };
 }
 
